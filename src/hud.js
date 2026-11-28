@@ -226,6 +226,7 @@
   const x = snapshot(), on = x.on, p = x.p, w = stateWord(), net = x.net;
   // Neural restoration asked for but not drawn (cut by the adaptation or no float targets): a short mark.
   const neuralOff = on && (status.neural === 'cut' || status.neural === 'no-float'), fence = x.gpu === null && x.gpuEst !== null;
+  const fenceLabel = status.gpuEstimate?.fenceScope === 'before-final' ? t('fence parcial') : 'fence';
   const overall = G('overall', x.overall), fpsG = G('fps', x.gFpsAny), devG = on && p ? G('dev', x.gDev) : 'none', hitG = on && p ? G('hit', x.gHit) : 'none';
   const totalG = G('total', x.gTotal), missG = G('miss', x.gMiss), warnG = x.warnCount ? G('warn', x.gWarn) : 'none';
   f.dot.set(f.kind === 'full' ? w.grade : fpsG);
@@ -266,7 +267,7 @@
    add('decoder', x.gDecoder, t('DECOD CPU'));
    add('height', x.gHeight, net?.height + 'p');
    add('wait', x.gWait, t('ESP +{0}', fmtInt(x.fl?.extraMs)));
-   add('gpu', x.gGpuShow, (x.gpu !== null ? 'GPU ' : 'GPU ≈fence ') + fmt(x.gpuShow, 1));
+   add('gpu', x.gGpuShow, (x.gpu !== null ? 'GPU ' : 'GPU ≈' + fenceLabel + ' ') + fmt(x.gpuShow, 1));
    for (let i = 0; i < CHIPS; i++) { put(f.chips[i], alerts[i] || '', null); off(f.chipEls[i], !alerts[i]); }
    if (f.l3) off(f.l3, !alerts.length);
    look = look || alerts.length > 0;
@@ -293,7 +294,8 @@
    for (let i = 0; i < 5; i++) prop(f.bar.children[i], 'flex-grow', String(num(segs[i]) ? Math.max(0, +segs[i].toFixed(1)) : 0));
    const legend = [[l.rtt, x.gRtt, 'rtt'], [l.buffer, x.gBuf, 'buf'], [l.decode, x.gDec, 'dec'], [x.gpu !== null ? x.gpu : x.gpuEst !== null ? l.gpu : null, x.gGpuShow, x.gpu !== null ? 'gpu' : 'gpu-est'], [x.fl ? x.fl.extraMs : null, x.gWait, 'wait']];
    legend.forEach(([v, gr, k], i) => put(f.leg[i].v, num(v) ? fmtMs(v) : '—', num(v) ? G(k, gr) : 'none'));
-   if (f.fence !== fence) { f.fence = fence; f.leg[3].k.textContent = fence ? ' · T≈fence ' : ' · T '; }
+   const label = fence ? ' · T≈' + fenceLabel + ' ' : ' · T ';
+   if (f.fence !== label) { f.fence = label; f.leg[3].k.textContent = label; }
    off(f.leg[4].k, !flOn); off(f.leg[4].v.e, !flOn);
    const r = on ? /(\d+)\s*×\s*(\d+)\s*→\s*(\d+)\s*×\s*(\d+)/.exec(status.resolution || '') : null, inH = r ? +r[2] : net?.height || null;
    put(f.vin, inH ? inH + 'p' : '—', net?.height ? G('height', x.gHeight) : 'none');

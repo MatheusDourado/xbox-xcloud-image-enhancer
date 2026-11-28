@@ -69,7 +69,7 @@ probe=r'''
  prefs['video.processing.mode']='quality';player.updateFrame();check(player.gl.getError()===player.gl.NO_ERROR,'Native quality mode remains valid');
  const qualityPixels=readPlayer();check(Math.abs(qualityPixels[(40*128+20)*4]-85)<=1,'Quality halo limiter preserves uniform region luminance');
  const menu=document.createElement('section');document.body.append(menu);BxImageFilter.mountControls(menu);
- check(menu.querySelector('[data-bx-restoration="v10.2.3"]')&&!document.getElementById('bx-image-filter-panel'),'Controls mount inside supplied Better xCloud menu');
+ check(menu.querySelector('[data-bx-restoration="v10.2.4"]')&&!document.getElementById('bx-image-filter-panel'),'Controls mount inside supplied Better xCloud menu');
  const sleep=ms=>new Promise(r=>setTimeout(r,ms)),root=menu.querySelector('.bxif-panel');
  // Better xCloud's D-pad on a focused range: value = parseInt(value) + parseInt(step) * dir, then a non-bubbling 'input'.
  const pad=(el,dir)=>{el.value=(parseInt(el.value)+parseInt(el.step)*dir).toString();el.dispatchEvent(new InputEvent('input'));};
@@ -155,7 +155,7 @@ probe=r'''
   window.STATES.currentStream.peerConnection.getReceivers=()=>[receiver];
   BxImageFilter.settings.smoothing=0;await new Promise(r=>setTimeout(r,1100));adapterInput.currentTime+=.04;player.updateFrame();check(receiver.jitterBufferTarget===null,'Smoothing off restores the default buffer');
   // Frame pacing line from the frames the adapter rendered.
-  for(let k=0;k<6;k++){adapterInput.currentTime+=.033;player.updateFrame();await new Promise(r=>setTimeout(r,34));}
+  for(let k=0;k<12;k++){adapterInput.currentTime+=.033;player.updateFrame();await new Promise(r=>setTimeout(r,34));}
   await new Promise(r=>setTimeout(r,1100));check(/Travadas \d+ · Pulados/.test(out('pacing'))&&/SERVIDOR(—|±[0-9,]+).*CHEGADA(—|±[0-9,]+).*TELA±[0-9,]+p95 [0-9,]+/.test(out('pipeline'))&&/^±[0-9,]+ms$/.test(out('kpi-pacing').replace(/^Ritmo/i,'').replace(/p95.*$/,'')),'Panel shows frame pacing and its origin');
   // Fluidez: frames go to persistent textures and reach the canvas on the pacer's clock.
   BxImageFilter.settings.fluidity='balanced';
@@ -168,11 +168,14 @@ probe=r'''
   // Spec 3 item 8 it holds the input of the last pass, which present() draws at canvas size.
   {const g=player.gl,t=player.bxEngine.targets[player.bxTiming.shown],px=t.fp?new Float32Array(4):new Uint8Array(4);g.bindFramebuffer(g.FRAMEBUFFER,t.fbo);g.readPixels(10,10,1,1,g.RGBA,t.fp?g.FLOAT:g.UNSIGNED_BYTE,px);g.bindFramebuffer(g.FRAMEBUFFER,null);if(t.fp)px[0]*=255;
    check(t&&t.final&&t.final.w===player.$canvas.width&&t.final.h===player.$canvas.height&&px[0]>10,'Presented frame holds the processed image at canvas size');}
+  const textures=pacedTargets.map(name=>player.bxEngine.targets[name].texture);
+  BxImageFilter.settings.fluidity='max';adapterInput.currentTime+=.033;player.updateFrame();
+  check(player.bxTiming.pacer.mode==='max'&&textures.every(tex=>player.gl.isTexture(tex)),'Changing pacing mode preserves live WebGL textures');
   BxImageFilter.settings.fluidity='off';adapterInput.currentTime+=.033;player.updateFrame();
   check(!player.bxTiming.pacer&&!Object.keys(player.bxEngine.targets).some(n=>n.startsWith('paced')),'Turning Fluidez off releases its textures and loop');
   const copyButton=[...menu2.querySelectorAll('button')].find(b=>b.textContent==='Copiar configuração');copyButton.click();await new Promise(r=>setTimeout(r,200));
   const exported=JSON.parse(menu2.querySelector('textarea').value);
-  check(exported.treatment&&'smoothing' in exported.treatment&&'stream.video.resolution' in exported.betterXcloud&&exported.build==='6.7.12-imagefilter.10.2.3','Copy configuration exports treatment and Better xCloud settings');
+  check(exported.treatment&&'smoothing' in exported.treatment&&'stream.video.resolution' in exported.betterXcloud&&exported.build==='6.7.12-imagefilter.10.2.4','Copy configuration exports treatment and Better xCloud settings');
   check(exported.status.neural==='off'&&['gpu','cadence'].includes(exported.status.measurement),'Copy configuration carries the neural state and the measurement kind');
   check(!menu2.querySelector('[aria-label="Codec (teste)"]')&&!menu2.querySelector('[data-bxif-key=refreshRate]'),'No codec test; refresh-rate control only inside the Android app');
   delete window.STATES;}
@@ -270,6 +273,7 @@ probe=r'''
   const rvfcPlayer=new WebGL2Player(rvfcInput);await rvfcPlayer.setupShaders();
   onMeta(0,{presentedFrames:10});rvfcPlayer.updateFrame();const drawn=rvfcPlayer.bxEngine.frames;
   onMeta(0,{presentedFrames:13});rvfcPlayer.updateFrame();
+  const deadline=performance.now()+1500;while(BxImageFilter.status.origin?.missed!==2&&performance.now()<deadline)await new Promise(r=>setTimeout(r,40));
   check(rvfcPlayer.bxEngine.frames===drawn+1&&BxImageFilter.status.origin.presented===3&&BxImageFilter.status.origin.missed===2,'Presented frames that skipped the treatment are counted; the new one is drawn');
   rvfcPlayer.destroy();}
  // Reference sharpening keeps one source texel between taps when the output is larger than the video.

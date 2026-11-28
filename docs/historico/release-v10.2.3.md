@@ -1,6 +1,6 @@
 # v10.2.3 — Fluidez Auto
 
-Userscripts `6.7.12-imagefilter.10.2.3` (www.xbox.com, sobre o Better xCloud 6.7.12) e `10.2.3-play` (play.xbox.com), app Android **10.2.3** (`versionCode` 100203). Inclui tudo da [v10.2.2](historico/release-v10.2.2.md). Nenhum filtro de imagem mudou.
+Userscripts `6.7.12-imagefilter.10.2.3` (www.xbox.com, sobre o Better xCloud 6.7.12) e `10.2.3-play` (play.xbox.com), app Android **10.2.3** (`versionCode` 100203). Inclui tudo da [v10.2.2](release-v10.2.2.md). Nenhum filtro de imagem mudou.
 
 ## O que mudou
 
