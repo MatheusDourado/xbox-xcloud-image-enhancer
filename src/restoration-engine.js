@@ -184,8 +184,9 @@
         for(const k in data){const v=data[k];row[k]=typeof v==='number'?(Number.isFinite(v)?round(v):null):v??null;}events.push(row);},
       // method: how the engine timed the frame ('timer', 'timestamp' or 'fence'); kept per segment, so
       // the report says what each gpu series is (audit R9: a fence is an upper bound, not GPU time).
-      sample(segment,ms,method=null){if(!segment||!segments.includes(segment)||!Number.isFinite(ms)||ms<0)return;
+      sample(segment,ms,method=null,fenceScope=null){if(!segment||!segments.includes(segment)||!Number.isFinite(ms)||ms<0)return;
         if(gpuCount>=GPU_LIMIT)return;segment.gpu.push(ms);gpuCount++;if(method)segment.gpuMethod=method;
+        if(fenceScope)segment.fenceScope=segment.fenceScope&&segment.fenceScope!==fenceScope?'mixed':fenceScope;
       },
       // A rendered frame (audit C09). deferred: its last pass waits for present(); presented: it went straight to the
       // canvas. Returns the ticket that present()/discard close, or null outside a measurement.
@@ -216,7 +217,7 @@
         for(const [k,v] of Object.entries(entry))row[k]=typeof v==='number'?(Number.isFinite(v)?(k==='bitsPerPixel'?Math.round(v*1e4)/1e4:round(v)):null):v??null;timeline.push(row);},
       annotate(meta){if(recording)Object.assign(metadata,meta);},
       disjoint(){if(recording)disjoints++;},
-      report(){return {schema:4,version:'10.2.3',build:globalThis.BxBuild??null,started,ended,stopReason,recording,metadata,disjoints,
+      report(){return {schema:4,version:'10.2.4',build:globalThis.BxBuild??null,started,ended,stopReason,recording,metadata,disjoints,
         sampleLimit:{gpu:GPU_LIMIT,intervals:RAW_LIMIT,timeline:TIMELINE_LIMIT,events:EVENT_LIMIT,frames:FRAME_LIMIT},truncated:gpuCount>=GPU_LIMIT||raw.frame>=RAW_LIMIT||raw.cost>=RAW_LIMIT||timelineCut||eventsCut||frameCut||segments.length>=256,eventsTruncated:eventsCut,
         // Schema 4 (audit C09): frames = [id, segment, renderedMs, presentedMs, state]; passes[] lists the sequences
         // as scheduled (a deferred last pass is marked @present); presentation says how many of them ran.
@@ -225,7 +226,7 @@
           const sorted=[...gpu].sort((a,b)=>a-b),row={config,frames,durationMs,drawFps:durationMs>0?(frames-visits)*1000/durationMs:null,pacerDropped:dropped,videoSkipped:skipped,
             passes:[...segment.passes].sort((a,b)=>b[1]-a[1]).map(([sequence,count])=>({sequence,frames:count})),final:segment.final,
             presentation:{finalScheduled:segment.finalScheduled,finalExecuted:segment.finalExecuted,presented:segment.presented,discarded:segment.discarded,repeated:segment.repeated},
-            gpu:{method:segment.gpuMethod,count:gpu.length,p50:percentile(sorted,.5),p95:percentile(sorted,.95),p99:percentile(sorted,.99),samplesMs:[...gpu]}};
+            gpu:{method:segment.gpuMethod,fenceScope:segment.fenceScope??null,count:gpu.length,p50:percentile(sorted,.5),p95:percentile(sorted,.95),p99:percentile(sorted,.99),samplesMs:[...gpu]}};
           for(const k of INTERVALS)row[k]=summary(segment[k],HITCHES.includes(k));return row;}),
         timeline,events};}
     };
@@ -267,6 +268,20 @@
   // "hitches" (intervals over 1.5x the median, i.e. a frame shown late). 30 FPS ideal: 33.3 ms, 0 hitches.
   function frameStats(times){
     const d=[];for(let i=1;i<times.length;i++)d.push(times[i]-times[i-1]);
+    return intervalStats(d);
+  }
+  // Gaps store the number of unobserved source intervals. Require at least 75% coverage of
+  // the current two-second window so Auto does not act on a small, unrepresentative subset.
+  function serverCadenceStats(samples,now){
+    const intervals=[];let expected=0;
+    for(const [at,delta,count] of samples){
+      if(now-at>2000)continue;
+      expected+=count;
+      if(delta!==null)intervals.push(delta);
+    }
+    return intervals.length>=.75*expected?intervalStats(intervals):null;
+  }
+  function intervalStats(d){
     if(d.length<3)return null;
     const sorted=[...d].sort((a,b)=>a-b),median=sorted[Math.floor(sorted.length/2)],mean=d.reduce((a,b)=>a+b,0)/d.length;
     const deviation=Math.sqrt(d.reduce((a,b)=>a+(b-mean)**2,0)/d.length);
@@ -406,7 +421,7 @@
   // Indented JSON with each samplesMs array on one line (one number per line would multiply the size).
   function reportText(report){return JSON.stringify(report,(k,v)=>k==='samplesMs'&&Array.isArray(v)?'@@'+JSON.stringify(v)+'@@':v,2).replace(/"@@(\[[^"]*\])@@"/g,'$1');}
   // The Android app's WebView cannot download blobs: its bridge saves the file to Downloads instead.
-  function downloadReport(report){const name='bx-v10.2.3-diagnostics-'+Date.now()+'.json';
+  function downloadReport(report){const name='bx-v10.2.4-diagnostics-'+Date.now()+'.json';
     const text=reportText(report);
     if(typeof globalThis.BxAndroid?.saveFile==='function'){const where=globalThis.BxAndroid.saveFile(name,'application/json',text);if(where)return where;}
     const url=URL.createObjectURL(new Blob([text],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -596,8 +611,8 @@
     // Without the timer query (Android WebView), every 0.5 s a fence after a frame, polled on later tasks,
     // times it from its first command until the GPU finished it: an upper bound of the GPU time (it also
     // counts work queued before it), shown as an estimate and never used to reduce the treatment.
-    startFence(start,mode,segment){const gl=this.gl,sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);if(!sync)return;gl.flush();
-      this.fenceAt=start;this.fence={sync,start,mode,segment,generation:this.fenceGeneration,checked:null};setTimeout(()=>this.pollFence(),1);}
+    startFence(start,mode,segment,scope){const gl=this.gl,sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);if(!sync)return;gl.flush();
+      this.fenceAt=start;this.fence={sync,start,mode,segment,scope,generation:this.fenceGeneration,checked:null};setTimeout(()=>this.pollFence(),1);}
     pollFence(){const gl=this.gl,f=this.fence;if(!f)return;
       if(gl.isContextLost()){this.fence=null;return;}
       const now=performance.now(),signaled=gl.getSyncParameter(f.sync,gl.SYNC_STATUS)===gl.SIGNALED,gap=f.checked===null?0:now-f.checked;
@@ -605,10 +620,11 @@
       // A late reading measures the delay, not the GPU: a hidden page throttles timers, and a long task
       // between two polls hides when the fence finished. The first poll waits for the rendering update.
       gl.deleteSync(f.sync);this.fence=null;if(!signaled||now-f.start>=250||gap>20)return;
-      const ms=now-f.start;this.diagnostics.sample(f.segment,ms,'fence');
+      const ms=now-f.start;this.diagnostics.sample(f.segment,ms,'fence',f.scope);
       if(f.mode!=='filtered'||f.generation!==this.fenceGeneration)return;
+      if(this.gpuEstimate?.fenceScope!==f.scope)this.fenceValues=[];
       this.fenceValues.push(ms);if(this.fenceValues.length>30)this.fenceValues.shift();
-      const sorted=[...this.fenceValues].sort((a,b)=>a-b);this.gpuEstimate={p50:sorted[(sorted.length-1)>>1],p95:sorted[Math.ceil(sorted.length*.95)-1],count:sorted.length};
+      const sorted=[...this.fenceValues].sort((a,b)=>a-b);this.gpuEstimate={fenceScope:f.scope,p50:sorted[(sorted.length-1)>>1],p95:sorted[Math.ceil(sorted.length*.95)-1],count:sorted.length};
     }
     outputSize(w,h,settings){
       if(this.budget.limitMs!==settings.gpuBudget){this.resetBudget();this.budget.limitMs=settings.gpuBudget;}
@@ -689,7 +705,7 @@
         // Audit C09: the frame's ticket. Straight to the canvas it is presented now; in a slot, at present().
         const ticket=segment?this.diagnostics.rendered(segment,!!deferredSlot,!outputTarget):null;
         if(outputTarget){const t=this.targets[outputTarget];if(t)t.ticket=ticket;}else this.lastPresented=ticket;
-        if(this.fenceTiming&&!this.fence&&started-this.fenceAt>=500)this.startFence(started,s.mode,segment);
+        if(this.fenceTiming&&!this.fence&&started-this.fenceAt>=500)this.startFence(started,s.mode,segment,deferredSlot?'before-final':'full-frame');
         this.frames++;return true;
       }finally{this.trace=null;
         if(q){gl.endQuery(this.ext.TIME_ELAPSED_EXT);const item={q,mode:s.mode,revision,segment};if(deferredSlot)deferredSlot.pendingQuery=item;else this.queries.push(item);}
@@ -711,7 +727,9 @@
       else this.draw('copy',null,t.w,t.h,{source:t.texture});gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.bindVertexArray(null);gl.activeTexture(gl.TEXTURE0);
       // Audit C09: the frame on screen now (its segment receives the display/wait intervals).
       this.diagnostics.presented(t.ticket);this.lastPresented=t.ticket;return true;}
-    releasePaced(){const gl=this.gl;for(const [name,t] of Object.entries(this.targets))if(name.startsWith('paced')){if(t.pendingQuery)this.dropQuery(t.pendingQuery);this.diagnostics.discarded(t.ticket);gl.deleteTexture(t.texture);gl.deleteFramebuffer(t.fbo);delete this.targets[name];}}
+    releasePaced(keepTargets=false){const gl=this.gl;for(const [name,t] of Object.entries(this.targets))if(name.startsWith('paced')){
+      if(keepTargets){this.flushSlot(t);continue;}
+      if(t.pendingQuery)this.dropQuery(t.pendingQuery);this.diagnostics.discarded(t.ticket);gl.deleteTexture(t.texture);gl.deleteFramebuffer(t.fbo);delete this.targets[name];}}
     resetHistory(){this.previous=null;}
     resetBudget(){for(const item of this.queries)this.dropQuery(item);this.queries=[];for(const t of Object.values(this.targets))if(t.pendingQuery){this.dropQuery(t.pendingQuery);t.pendingQuery=null;}this.budget=this.newBudget();this.resetHistory();this.fenceGeneration++;this.fenceValues=[];this.gpuEstimate=null;}
     destroy(){const gl=this.gl;
@@ -723,5 +741,5 @@
       gl.deleteTexture(this.input);gl.deleteBuffer(this.buffer);gl.deleteVertexArray(this.vao);this.targets={};this.programs={};this.queries=[];
     }
   }
-  globalThis.BxRestoration={readStats,createAutoFluidity,autoRenderer,AUTO_WEBGPU,framePlan,planEffective,rendererSupports,segmentConfig,sgsrParams,sgsrSource,spatialPrecision,spatialProfile,spatialKey,spatialSource,liveCadence,cadenceMargin,streamSummary,qpFromBitsPerPixel,compressionLevel,compressionScales,presets,presetOf,createPacer,createRtpClock,frameStats,applySmoothing,h264Profile,decoderSummary,createDiagnostics,captureVideoStats,downloadReport,Engine,defaults,normalize,historyValid,createBudget,outputSize,resolveOutput};
+  globalThis.BxRestoration={readStats,createAutoFluidity,autoRenderer,AUTO_WEBGPU,framePlan,planEffective,rendererSupports,segmentConfig,sgsrParams,sgsrSource,spatialPrecision,spatialProfile,spatialKey,spatialSource,liveCadence,cadenceMargin,streamSummary,qpFromBitsPerPixel,compressionLevel,compressionScales,presets,presetOf,createPacer,createRtpClock,frameStats,serverCadenceStats,applySmoothing,h264Profile,decoderSummary,createDiagnostics,captureVideoStats,downloadReport,Engine,defaults,normalize,historyValid,createBudget,outputSize,resolveOutput};
 })();

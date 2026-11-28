@@ -49,7 +49,7 @@ probe=r'''
  let savedFile=null;window.BxAndroid={saveFile:(name,mime,text)=>{savedFile={name,mime,text};return 'Downloads/xCloud ImageFilter/'+name;}};
  const report=await api.exportMeasurement();delete window.BxAndroid;
  const segs=report.segments,seg=segs.find(s=>s.config.settings.capture==='direct'&&s.display.count>40);
- check(savedFile&&/^bx-v10\.2\.3-diagnostics-\d+\.json$/.test(savedFile.name)&&JSON.parse(savedFile.text).schema===4,'Measurement is saved through the Android bridge (schema 4)');
+ check(savedFile&&/^bx-v10\.2\.4-diagnostics-\d+\.json$/.test(savedFile.name)&&JSON.parse(savedFile.text).schema===4,'Measurement is saved through the Android bridge (schema 4)');
  check(seg&&seg.arrival.count>40&&seg.server.count>40&&seg.wait.count>40,`Direct segment records display, arrival, server and wait intervals (${seg&&[seg.display.count,seg.arrival.count,seg.server.count,seg.wait.count]})`);
  // Audit 3.5: the direct segment keeps the main-thread cost per frame and its passes end at present(); the video
  // segment before the switch has the lateness against the expected display time; the switch to direct capture is a dated event.
@@ -65,7 +65,7 @@ probe=r'''
  {const engine=player.bxEngine,timer=engine.ext,cadence=engine.budget.cadence,calls=[];player.bxReferenceFps=null;engine.ext=null;engine.budget.cadence=(...args)=>calls.push(args);await wait(7000);engine.ext=timer;engine.budget.cadence=cadence;
   check(calls.some(([reference,shown,margin])=>reference>=10&&shown>0&&margin===.95),`Without a GPU timer the cadence follows the live decoder rate (${JSON.stringify(calls.map(c=>c.map(v=>typeof v==='number'?Math.round(v*100)/100:v)))})`);}
  check(segs.every(s=>s.wait.hitches===null&&Number.isInteger(s.videoSkipped))&&segs.some(s=>s.videoSkipped>0),`Per-segment video skips are recorded (${segs.map(s=>s.videoSkipped)})`);
- check(report.timeline.length>=2&&report.timeline.every(r=>Number.isFinite(r.t))&&report.timeline.some(r=>r.capture==='direct'&&r.fpsReceived>0&&r.bitrateMbps>0),`Timeline has a row per second from getStats (${report.timeline.length} rows)`);
+ check(report.timeline.length>=2&&report.timeline.every(r=>Number.isFinite(r.t))&&report.timeline.some(r=>r.capture==='direct'&&r.fpsReceived>0&&r.fpsTreated>0&&r.fpsShown>0&&r.bitrateMbps>0),`Timeline has a row per second from getStats (${report.timeline.length} rows)`);
  check(report.metadata.gpuMethod===(player.bxEngine.ext?'timer':'fence')&&report.metadata.refreshMeasuredHz>20&&report.metadata.betterXcloud&&report.status.capture.active,`Metadata names the GPU method (${report.metadata.gpuMethod}) and the measured refresh (${report.metadata.refreshMeasuredHz} Hz)`);
  if(!player.bxEngine.ext)check(api.status.gpuEstimate?.count>0&&api.status.gpuEstimate.p95>0&&segs.some(s=>s.gpu.count>0),`Without the GPU timer, fences estimate the GPU time (p95 ${api.status.gpuEstimate?.p95?.toFixed(1)} ms)`);
  // Better xCloud's FPS limit also applies to direct capture.

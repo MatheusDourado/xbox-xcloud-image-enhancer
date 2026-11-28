@@ -1474,5 +1474,21 @@
  "≈{0} ms de {1} ms por quadro": {
   "en": "≈{0} ms of {1} ms per frame",
   "es": "≈{0} ms de {1} ms por cuadro"
+ },
+ "FPS no canvas": {
+  "en": "Canvas FPS",
+  "es": "FPS en el canvas"
+ },
+ "{0} FPS tratados": {
+  "en": "{0} FPS processed",
+  "es": "{0} FPS procesados"
+ },
+ "fence parcial": {
+  "en": "partial fence",
+  "es": "fence parcial"
+ },
+ "A fence mede até o fim da etapa anterior ao passe final. O envio ao canvas ocorre depois. A estimativa inclui o tempo na fila da GPU.": {
+  "en": "The fence measures up to the end of the stage before the final pass. Canvas submission comes later. The estimate includes time in the GPU queue.",
+  "es": "La fence mide hasta el fin de la etapa anterior al pase final. El envío al canvas ocurre después. La estimación incluye el tiempo en la cola de la GPU."
  }
 }

@@ -12,7 +12,7 @@
  const settings=BxRestoration.normalize(saved);
  // Native image controls own sharpening; removed experimental color overrides stay neutral.
  settings.contrast=1;settings.saturation=1;settings.shadows=0;
- const status={mode:'waiting',frames:0,lastFrame:0,resolution:'',error:'',gpuP95:null,measurement:'cadence',adaptation:'',neural:'off',fps:null,
+ const status={mode:'waiting',frames:0,lastFrame:0,resolution:'',error:'',gpuP95:null,measurement:'cadence',adaptation:'',neural:'off',fps:null,fpsTreated:null,fpsShown:null,
   // Display intervals (ms) of the last ~8 s at 30 FPS, oldest first: the HUD's pacing graph.
   intervals:[],intervalsTotal:0,net:null,warnings:[],adaptive:null,capture:{active:false,frames:0,reason:''},
   // GPU time estimate {p50, p95, count} from fences when the browser has no GPU timer (see Engine.startFence).
@@ -89,7 +89,7 @@
   // saved: the report comes back with saved false, so the panel can say why there is no file.
   async exportMeasurement(){const engine=activeEngine,player=activePlayer;if(!engine)return null;player?.bxEngine?.poll();player?.bxGpu?.engine?.poll();engine.diagnostics.stop();
    const report=engine.diagnostics.report();report.final=await BxRestoration.captureVideoStats(player?.$video,peer());report.net=status.net;
-   report.status={capture:status.capture,fluidity:status.fluidity??null,adaptive:status.adaptive,smoothing:status.smoothing??null,pacing:status.pacing??null,origin:status.origin??null,gpuP95:status.gpuP95,gpuEstimate:status.gpuEstimate,measurement:status.measurement,neural:status.neural,
+   report.status={fpsTreated:status.fpsTreated,fpsShown:status.fpsShown,capture:status.capture,fluidity:status.fluidity??null,adaptive:status.adaptive,smoothing:status.smoothing??null,pacing:status.pacing??null,origin:status.origin??null,gpuP95:status.gpuP95,gpuEstimate:status.gpuEstimate,measurement:status.measurement,neural:status.neural,
     adaptation:status.adaptation,cuts:status.cuts,effective:status.effective,display:status.display??null,panelHz:status.panelHz,resolution:status.resolution,renderer:{...status.renderer},stream:status.stream,warnings:status.warnings.map(w=>w.text)};
    const saved=report.segments.length>0;if(saved)BxRestoration.downloadReport(report);
    report.saved=saved;return report;},
@@ -99,7 +99,7 @@
   configText(){const native=nativePrefs();
    const o=status.origin,round=v=>typeof v==='number'?Math.round(v*10)/10:v;
    return JSON.stringify({build:globalThis.BxBuild?.version,app:window.BxAndroid?.getAppInfo?.()??null,screen:`${screen.width}×${screen.height} @${window.devicePixelRatio}`,
-    status:{resolution:status.resolution,stream:status.stream,panelHz:status.panelHz,fps:round(status.fps),gpuP95:status.gpuP95,gpuEstimate:status.gpuEstimate,measurement:status.measurement,adaptation:status.adaptation,cuts:status.cuts.map(c=>c.reason),effective:status.effective,neural:status.neural,smoothing:status.smoothing,fluidity:status.fluidity,capture:status.capture,adaptive:status.adaptive},
+    status:{resolution:status.resolution,stream:status.stream,panelHz:status.panelHz,fps:round(status.fps),fpsShown:round(status.fpsShown),fpsTreated:round(status.fpsTreated),gpuP95:status.gpuP95,gpuEstimate:status.gpuEstimate,measurement:status.measurement,adaptation:status.adaptation,cuts:status.cuts.map(c=>c.reason),effective:status.effective,neural:status.neural,smoothing:status.smoothing,fluidity:status.fluidity,capture:status.capture,adaptive:status.adaptive},
     pacing:status.pacing&&{meanMs:round(status.pacing.meanMs),deviationMs:round(status.pacing.deviationMs),p95Ms:round(status.pacing.p95Ms),hitches:status.pacing.hitches},
     origin:o&&{server:o.server&&[round(o.server.meanMs),round(o.server.deviationMs)],arrival:o.arrival&&[round(o.arrival.meanMs),round(o.arrival.deviationMs)],missed:o.missed,presented:o.presented},
     net:status.net&&Object.fromEntries(Object.entries(status.net).map(([k,v])=>[k,k==='bitsPerPixel'&&typeof v==='number'?Math.round(v*1000)/1000:round(v)])),warnings:status.warnings.map(w=>w.text),
@@ -152,7 +152,7 @@
    const h264=!info?.mimeType||/h264/i.test(info.mimeType);
    if(h264&&Number.isFinite(rtp?.qpSum))adaptToCompression(q?.qp??null,q?.frames??0);else adaptToBitrate(q?.bitsPerPixel??null,q?.frames??0);
    const diag=activeEngine?.diagnostics;
-   if(diag?.active&&d)diag.timeline({fpsReceived:d.fps,fpsShown:api.active?status.fps:null,bitrateMbps:q?.bitrateMbps,lossPct:q?.lossPct,rttMs:rtt,decodeMs:d.dtMs,bufferMs:d.jitterMs,
+   if(diag?.active&&d)diag.timeline({fpsReceived:d.fps,fpsTreated:api.active?status.fpsTreated:null,fpsShown:api.active?status.fpsShown:null,bitrateMbps:q?.bitrateMbps,lossPct:q?.lossPct,rttMs:rtt,decodeMs:d.dtMs,bufferMs:d.jitterMs,
     qp:q?.qp,bitsPerPixel:q?.bitsPerPixel,level:status.adaptive?.level,gpuMs:status.gpuP95??status.gpuEstimate?.p95,waitMs:status.fluidity?.extraMs,
     decoderDropped:q?.framesDropped,freezes:q?.freezes,capture:activePlayer?.bxDirect?.rendered>0?'direct':'video',
     // Source size, physical video height on screen and the refresh rate asked of the app (audit F10).
@@ -212,14 +212,15 @@
   if(ps?.capActive){const real=net?.decodeMs??ps.realDecodeMs;w.push({level:'info',key:'prevent-drops',text:Number.isFinite(real)?t('Impedir queda de resolução ativo: o site informa ao servidor {0} ms de decodificação (real: {1} ms).',ps.capMs,dec(real)):t('Impedir queda de resolução ativo: o site informa ao servidor {0} ms de decodificação.',ps.capMs)});}
   status.warnings=w;
  }
- function tick(){smoothingTick();pollTelemetry();}
+ function tick(){if(activePlayer?.bxTiming)summarize(activePlayer,performance.now());smoothingTick();pollTelemetry();}
  function startSmoothing(){if(smoothingTimer===null)smoothingTimer=window.setInterval(tick,1000);tick();}
  window.addEventListener('pagehide',()=>{window.clearInterval(smoothingTimer);smoothingTimer=null;releaseSmoothing();});
  window.addEventListener('pageshow',startSmoothing);
  startSmoothing();
  // Frame timing per player: capture time on the server (RTP), arrival (WebRTC receive time) and
  // display time, plus the optional pacer ("Fluidez") that shows processed frames on a steady clock.
- const keep=(list,value,now)=>{list.push([now,value]);while(list.length>1&&now-list[0][0]>2000)list.shift();};
+ const trim=(list,now)=>{while(list.length>1&&now-list[0][0]>2000)list.shift();};
+ const keep=(list,value,now)=>{list.push([now,value]);trim(list,now);};
  // While the page is hidden nothing is shown (no rAF/rVFC): an interval spanning that time measures the
  // app switch, not the stream, and stays out of the graph and the measurement.
  let hiddenAt=-Infinity;
@@ -228,7 +229,7 @@
  // A frame shown while the page is hidden (a callback already queued when it hid) starts no interval: the
  // next one would span the hidden time.
  // segment: the measurement segment of the frame shown (audit C09), not the one of the last render.
- function shownAt(t,now,engine,segment=null){if(document.hidden){t.lastShown=null;return;}keep(t.display,now,now);if(t.lastShown!=null&&t.lastShown>hiddenAt){status.intervals.push(now-t.lastShown);status.intervalsTotal++;if(status.intervals.length>240)status.intervals.shift();engine?.diagnostics.interval('display',now-t.lastShown,segment);}t.lastShown=now;}
+ function shownAt(t,now,engine,segment=null){if(document.hidden){t.lastShown=null;return;}if(t.lastShown==null||t.lastShown<=hiddenAt)t.display.length=0;keep(t.display,now,now);if(t.lastShown!=null&&t.lastShown>hiddenAt){status.intervals.push(now-t.lastShown);status.intervalsTotal++;if(status.intervals.length>240)status.intervals.shift();engine?.diagnostics.interval('display',now-t.lastShown,segment);}t.lastShown=now;}
  const statsOf=list=>BxRestoration.frameStats(list.map(e=>e[1]));
  function startTiming(player){
   if(player.bxTiming)return;
@@ -245,34 +246,48 @@
    // (the draw callback of the same frame) for the late and pipeline series. Field writes, no allocation.
    if(player.bxDiagnostics?.active){t.vfAt=at;t.vfExpected=meta?.expectedDisplayTime;t.vfPresentation=meta?.presentationTime;t.vfReceive=meta?.receiveTime;}
    // Frames the browser presented between two callbacks never reached the treatment (nor the canvas).
-   if(Number.isFinite(presented)){if(presented>t.presented){keep(t.presentedLog,presented-t.presented,at);player.bxRender?.diagnostics.skipped(presented-t.presented-1);}t.presented=presented;}
+   const step=presented-t.presented;t.presented=presented;
+   if(Number.isFinite(step)&&step>0){keep(t.presentedLog,step,at);player.bxRender?.diagnostics.skipped(step-1);}
    const rtp=meta&&Number.isFinite(meta.rtpTimestamp)?t.clock(meta.rtpTimestamp):null,arrival=Number.isFinite(meta?.receiveTime)?meta.receiveTime:at;
-   if(rtp!==null)keep(t.server,rtp,at);
-   keep(t.arrival,arrival,at);origin(player,t,rtp,arrival);
+   origin(player,t,rtp,arrival,at,step);
    if(rtp!==null&&!(t.pacer&&t.pacer.attach(rtp)))t.pendingRtp=rtp;
   };
   t.metaId=video.requestVideoFrameCallback(onMeta);
  }
  // Server and arrival intervals for the measurement, from the frames reaching the treatment.
- function origin(player,t,server,arrival){const diag=player.bxRender?.diagnostics;
-  if(diag?.active&&t.lastArrival!=null&&t.lastArrival>hiddenAt){if(server!==null&&t.lastServer!=null)diag.interval('server',server-t.lastServer);diag.interval('arrival',arrival-t.lastArrival);}
-  t.lastServer=server;t.lastArrival=arrival;}
+ function origin(player,t,server,arrival,at,step){
+  const diag=player.bxRender?.diagnostics;
+  keep(t.arrival,arrival,at);
+  if(t.originAt!=null&&t.originAt>hiddenAt&&!document.hidden&&at-t.originAt<=2000){
+   const delta=step===1&&t.lastServer!=null&&server!=null?server-t.lastServer:null;
+   const valid=Number.isFinite(delta)&&delta>0;
+   t.server.push([at,valid?delta:null,Number.isFinite(step)&&step>0?step:1]);trim(t.server,at);
+   if(diag?.active){if(valid)diag.interval('server',delta);diag.interval('arrival',arrival-t.lastArrival);}
+  }
+  t.lastServer=server;t.lastArrival=arrival;t.originAt=document.hidden?null:at;
+ }
  // Switching between video and direct capture changes the clocks: start the origin windows over.
- function clearOrigin(player){const t=player.bxTiming;if(!t)return;t.server.length=0;t.arrival.length=0;t.presentedLog.length=0;t.lastServer=t.lastArrival=null;t.presented=undefined;}
- function stopPacer(player){const t=player.bxTiming;if(!t?.pacer)return;if(t.raf!==null)cancelAnimationFrame(t.raf);t.raf=null;t.pacer=null;t.shown=null;player.bxRender?.releasePaced();}
+ function clearOrigin(player){const t=player.bxTiming;if(!t)return;t.server.length=0;t.arrival.length=0;t.presentedLog.length=0;t.originAt=t.lastServer=t.lastArrival=null;t.presented=undefined;}
+ function stopPacer(player,keepTargets=false){
+  const t=player.bxTiming;if(!t?.pacer)return;
+  if(t.raf!==null)cancelAnimationFrame(t.raf);
+  const dropped=t.pacer.queued+t.pacer.dropped-t.pacerDropped;
+  if(dropped>0)player.bxRender?.diagnostics.dropped(dropped);
+  t.raf=null;t.pacer=null;t.shown=null;player.bxRender?.releasePaced(keepTargets);
+ }
  function stopTiming(player){const t=player.bxTiming;if(!t)return;stopPacer(player);if(t.metaId!==null)player.$video?.cancelVideoFrameCallback?.(t.metaId);player.bxTiming=null;}
  function ensurePacer(player,mode){
   const t=player.bxTiming;if(mode==='auto')mode=(t.auto??=BxRestoration.createAutoFluidity()).mode;if(t.pacer?.mode===mode)return t.pacer;
-  stopPacer(player);t.pacer=BxRestoration.createPacer(mode);t.pacerDropped=0;player.bxDiagnostics?.event('fluidity',{mode});
+  stopPacer(player,true);t.pacer=BxRestoration.createPacer(mode);t.pacerDropped=0;player.bxDiagnostics?.event('fluidity',{mode});
   const tick=()=>{
    if(!t.pacer||player.isStopped){t.raf=null;return;}
    t.raf=requestAnimationFrame(tick);
    const now=performance.now(),f=t.pacer.tick(now),engine=player.bxRender;t.lastTick=now;
    const dropped=t.pacer.dropped;if(dropped>t.pacerDropped){engine?.diagnostics.dropped(dropped-t.pacerDropped);t.pacerDropped=dropped;}
-   if(f&&engine&&renderable(player)&&engine.present(f.slot)){t.shown=f.slot;const segment=engine.lastPresented?.segment??null;shownAt(t,now,engine,segment);
+   if(f&&engine&&renderable(player)&&engine.present(f.slot)){t.shown=f.slot;const end=performance.now(),segment=engine.lastPresented?.segment??null;shownAt(t,end,engine,segment);
     if(f.arrival>hiddenAt)engine.diagnostics.interval('wait',now-f.arrival,segment);
     // Receive time of the frame to the submission of its treated image (audit C10), in the frame's own segment.
-    if(Number.isFinite(f.receive)&&f.receive>hiddenAt)engine.diagnostics.interval('treated',performance.now()-f.receive,segment);
+    if(Number.isFinite(f.receive)&&f.receive>hiddenAt)engine.diagnostics.interval('treated',end-f.receive,segment);
     if(player.gl&&!player.gl.isContextLost())player.gl.useProgram(player.program);}
   };
   t.raf=requestAnimationFrame(tick);return t.pacer;
@@ -390,6 +405,27 @@
   if(player.bxGpu)syncCanvas(player,player.bxGpu);
   return {renderSettings,shown,ow,oh};
  }
+ // Summaries share a 2 s window. Expire old samples even when the pacer stops submitting frames.
+ function summarize(player,now){
+  const timing=player.bxTiming;
+  const last=timing.summaryAt??-Infinity;
+  if(now-last<250)return;
+  timing.summaryAt=now;
+  const times=player.bxTimes,cutoff=Math.max(now-2000,hiddenAt);
+  while(times.length&&times[0]<cutoff)times.shift();
+  for(const list of [timing.display,timing.arrival,timing.presentedLog])while(list.length&&list[0][0]<cutoff)list.shift();
+  const submitted=timing.display;
+  const rate=(count,start)=>count>1&&now>start?(count-1)*1000/(now-start):null;
+  status.fps=status.fpsTreated=rate(times.length,times[0]);
+  status.fpsShown=rate(submitted.length,submitted[0]?.[0])??(status.fpsTreated!==null?0:null);
+  status.pacing=statsOf(submitted);
+  const direct=!!player.bxDirect;
+  status.origin={server:BxRestoration.serverCadenceStats(timing.server,now),arrival:statsOf(timing.arrival),arrivalNetwork:direct?!!timing.arrivalNetwork:true,presented:direct?null:timing.presentedLog.reduce((a,e)=>a+e[1],0),missed:direct?null:timing.presentedLog.reduce((a,e)=>a+e[1]-1,0)};
+  // Auto dwell counts observed stream time only: no server sample in the last 250 ms (idle, stall) or a page
+  // hidden since the previous summary restarts it.
+  const observed=now-timing.server.at(-1)?.[0]<=250&&hiddenAt<last?status.origin.server:null;
+  if(settings.fluidity==='auto')(timing.auto??=BxRestoration.createAutoFluidity()).update(observed?.deviationMs,observed?.meanMs,now);
+ }
  // Status after a rendered frame; newFrame feeds the FPS and the cadence-based GPU adaptation.
  function publish(player,{w,h,ow,oh,shown,newFrame,timing}){
   const direct=!!player.bxDirect;
@@ -402,11 +438,8 @@
   // neural > 0 only after its budget cut it); without float targets it never runs (audit N5, item 4).
   status.neural=settings.mode!=='filtered'||!(settings.neural>0)?'off':!engine.floatTargets?'no-float':!engine.budget.neuralAllowed?'cut':'running';
   status.display=shown;
-  const now=performance.now();if(newFrame)player.bxTimes.push(now);while(player.bxTimes.length>1&&now-player.bxTimes[0]>2000)player.bxTimes.shift();
-  status.fps=player.bxTimes.length>1?(player.bxTimes.length-1)*1000/(player.bxTimes.at(-1)-player.bxTimes[0]):null;status.pacing=statsOf(timing.display)||BxRestoration.frameStats(player.bxTimes);
-  // With direct capture every decoded frame reaches the treatment: the video element's skips do not apply.
-  status.origin={server:statsOf(timing.server),arrival:statsOf(timing.arrival),arrivalNetwork:direct?!!timing.arrivalNetwork:true,presented:direct?null:timing.presentedLog.reduce((a,e)=>a+e[1],0),missed:direct?null:timing.presentedLog.reduce((a,e)=>a+e[1]-1,0)};
-  if(settings.fluidity==='auto')(timing.auto??=BxRestoration.createAutoFluidity()).update(status.origin.server?.deviationMs,status.origin.server?.meanMs,now);
+  const now=performance.now();if(newFrame)player.bxTimes.push(now);
+  summarize(player,now);
   status.fluidity=timing.pacer?{mode:timing.pacer.mode,auto:settings.fluidity==='auto',extraMs:timing.pacer.extraDelayMs,dropped:timing.pacer.dropped}:null;
   if(direct)status.capture={active:true,frames:player.bxDirect.rendered,reason:''};
   if(newFrame&&now-(player.bxCadenceMark||0)>2000){
@@ -465,7 +498,7 @@
   // to this script, which adds decoding and main-thread delays (status.origin.arrivalNetwork false).
   const at=performance.now(),ms=frame.timestamp/1000;let meta=null;try{meta=frame.metadata?.();}catch{}
   const network=Number.isFinite(meta?.receiveTime),arrival=network?meta.receiveTime:at;
-  if(tm){if(d.frames===1)clearOrigin(player);tm.arrivalNetwork=network;keep(tm.server,ms,at);keep(tm.arrival,arrival,at);origin(player,tm,ms,arrival);}
+  if(tm){if(d.frames===1)clearOrigin(player);tm.arrivalNetwork=network;origin(player,tm,ms,arrival,at,1);}
   // Nothing is shown while the page is hidden (no rAF): close frames without processing them.
   if(document.hidden||tm?.pacer&&tm.lastTick!=null&&performance.now()-tm.lastTick>250)return;
   // Better xCloud's FPS limit, on capture time (frames may arrive bunched); same rule as shouldDraw.

@@ -5,7 +5,7 @@
 // every action a <button>; nothing uses <select>, <svg> or the bx-focusable class.
 (() => {
  const api = window.BxImageFilter, settings = api.settings, status = api.status, doc = document;
- const VERSION = 'v10.2.3';
+ const VERSION = 'v10.2.4';
  const num = v => typeof v === 'number' && Number.isFinite(v);
  const t = globalThis.BxI18n?.t || ((s, ...a) => s.replace(/\{(\d)\}/g, (m, i) => a[i] ?? m));
 
@@ -181,7 +181,7 @@
  function snapshot() {
   const on = api.active, {N, T} = target(), n = status.net, cap = status.capture || {};
   const p = on ? status.pacing : null, o = on ? status.origin : null, fl = on ? status.fluidity : null, lat = latency();
-  const s = {on, N, T, net: n, p, o, fl, lat, cap, direct: !!(on && cap.active), fps: on ? status.fps : null, fpsAny: on ? status.fps : n?.fpsReceived ?? null};
+  const s = {on, N, T, net: n, p, o, fl, lat, cap, direct: !!(on && cap.active), fps: on ? status.fpsShown : null, fpsAny: on ? status.fpsShown : n?.fpsReceived ?? null};
   s.gFps = grade('fps', s.fps, s); s.gFpsAny = grade('fps', s.fpsAny, s);
   s.gDev = grade('dev', p?.deviationMs, s); s.gP95 = grade('p95', p?.p95Ms, s); s.gHit = grade('count', p?.hitches);
   s.missed = o && num(o.missed) ? o.missed : null;
@@ -746,7 +746,7 @@
   els.warns.addEventListener('focusout', e => { if (!(e.relatedTarget && els.warns.contains(e.relatedTarget))) els.warnSig = null; });
   r.append(els.warns);
   // [C] live card
-  els.k = {fps: kpi('kpi-fps', 'FPS'), pacing: kpi('kpi-pacing', t('Ritmo')), hitches: kpi('kpi-hitches', t('Travadas')), latency: kpi('kpi-latency', t('Atraso est.'))};
+  els.k = {fps: kpi('kpi-fps', t('FPS no canvas')), pacing: kpi('kpi-pacing', t('Ritmo')), hitches: kpi('kpi-hitches', t('Travadas')), latency: kpi('kpi-latency', t('Atraso est.'))};
   els.spark = h('canvas', {'data-bxif-out': 'spark', 'aria-hidden': 'true'});
   els.sparkT = h('span', {class: 'bxif-spark-t'});
   els.meta = h('div', {class: 'bxif-meta', 'data-bxif-out': 'meta'});
@@ -1060,7 +1060,7 @@
  function updateLive(s) {
   const k = els.k, on = s.on, p = s.p;
   const kp = (t, value, unit, g, subParts) => { setT(t.num, value); setT(t.unit, unit); setA(t.val, 'data-g', g); setA(t.dotWrap, 'data-g', g); setParts(t.sub, subParts); };
-  kp(k.fps, on ? fmtInt(s.fps) : '—', '', on ? G('fps', s.gFps) : 'none', [[t('de {0}', s.N), null]]);
+  kp(k.fps, on ? fmtInt(s.fps) : '—', '', on ? G('fps', s.gFps) : 'none', [[t('{0} FPS tratados', on ? fmtInt(status.fpsTreated) : '—'), null]]);
   kp(k.pacing, on && p ? '±' + fmt(p.deviationMs, 1) : '—', on && p ? 'ms' : '', on && p ? G('dev', s.gDev) : 'none', [['p95 ', null], [on && p ? fmtMs(p.p95Ms) : '—', on && p ? G('p95', s.gP95) : 'none']]);
   kp(k.hitches, on && p ? String(p.hitches) : '—', '', on && p ? G('hit', s.gHit) : 'none',
    s.missed === null && s.direct ? [[t('captura direta'), 'good']] : [[t('pulados') + ' ', null], [s.missed === null ? '—' : String(s.missed), G('miss', s.gMiss)]]);
@@ -1175,7 +1175,7 @@
    setT(els.gpuText, t('≈{0} ms de {1} ms por quadro', fmtMs(s.gpuEst), fmtInt(T))); setA(els.gpuText, 'data-g', g);
    setS(els.gpuFill, 'transform', `scaleX(${(s.gpuEst / scaleMax).toFixed(3)})`); setA(els.gpuFill, 'data-g', g);
    setS(els.gpuTick, 'transform', `translateX(${(T / scaleMax * 100).toFixed(1)}%)`);
-   setT(els.gpuNote, t('Estimado por fence (sem cronômetro de GPU neste navegador): limite superior, até a GPU concluir o quadro, com a fila. A redução automática segue a cadência.')); setA(els.gpuNote, 'data-hide', null);
+   setT(els.gpuNote, status.gpuEstimate?.fenceScope === 'before-final' ? t('A fence mede até o fim da etapa anterior ao passe final. O envio ao canvas ocorre depois. A estimativa inclui o tempo na fila da GPU.') : t('Estimado por fence (sem cronômetro de GPU neste navegador): limite superior, até a GPU concluir o quadro, com a fila. A redução automática segue a cadência.')); setA(els.gpuNote, 'data-hide', null);
   } else if (status.measurement === 'cadence' && s.on) {
    setT(els.gpuText, '—'); setA(els.gpuText, 'data-g', 'none'); setS(els.gpuFill, 'transform', 'scaleX(0)'); setA(els.gpuMeter, 'data-hide', '');
    setT(els.gpuNote, t('Sem cronômetro de GPU neste navegador: o valor virá de um fence (limite superior); a redução automática segue a cadência.')); setA(els.gpuNote, 'data-hide', null);

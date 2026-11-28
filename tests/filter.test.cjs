@@ -62,3 +62,20 @@ test('the renderer choice is saved and validated, Restaurar returns to auto, and
  const {context}=load(null),a=context.window.BxImageFilter;assert.equal(a.settings.renderer,'auto');assert.equal(a.status.renderer.active,'webgl2');
  const src=fs.readFileSync('src/image-filter.js','utf8');assert.match(src,/LIVE_KEYS=new Set\(\[[^\]]*'renderer'/);
  a.update({renderer:'webgpu'});assert.equal(a.settings.renderer,'webgpu');a.reset();assert.equal(a.settings.renderer,'auto');});
+test('paced FPS tracks successful submissions and summarizes at most four times a second',()=>{
+ const {context,player}=load(null),api=context.window.BxImageFilter,r=context.BxRestoration;
+ let now=0,raf,statsCalls=0,present=true;
+ const stats=r.frameStats;r.frameStats=times=>{statsCalls++;return stats(times);};
+ context.performance={now:()=>now};context.screen={height:96};context.requestAnimationFrame=fn=>{raf=fn;return 1;};
+ const engine={frames:0,budget:{revision:0,cuts:[]},ext:true,outputSize:()=>({width:128,height:96}),render(){this.frames++;return true;},
+  present(){now+=3;return present;},diagnostics:{interval(){},dropped(){}}};
+ Object.assign(player,{bxEngine:engine,bxRender:engine,gl:{useProgram(){},isContextLost:()=>false},$canvas:{width:128,height:96},$video:{width:128,height:96},targetFps:60});
+ Object.assign(api.settings,{fluidity:'balanced',capture:'video'});
+ for(let i=0;i<=100;i++){now=100+i*20;player.$video.currentTime=i*.02;player.updateFrame();if(i%2===0){now+=5;raf();}}
+ const s=api.status;
+ assert.ok(Math.abs(s.fpsTreated-50)<1);assert.ok(Math.abs(s.fpsShown-25)<1);assert.equal(player.bxTiming.lastShown,now);
+ assert.ok(statsCalls<=30,'percentile summaries must stay off the frame hot path');
+ present=false;
+ for(let i=101;i<=220;i++){now=100+i*20;player.$video.currentTime=i*.02;player.updateFrame();raf();}
+ assert.equal(s.fpsShown,0);assert.equal(s.pacing,null);assert.ok(s.fpsTreated>49);
+});
