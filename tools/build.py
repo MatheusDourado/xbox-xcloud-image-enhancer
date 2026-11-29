@@ -1,22 +1,13 @@
 from pathlib import Path
-import json,re,hashlib,sys
+import json,hashlib,sys
 if sys.version_info < (3, 10): sys.exit('tools/build.py precisa de Python 3.10+ (use: uv run -p 3.12 --no-project tools/build.py)')
 source=Path('script.js').read_text(encoding='utf-8')
 assert '// @version      6.7.12' in source
 upstream=source
 marker='class VideoPlayer extends BaseStreamPlayer'
 assert source.count(marker)==1
-# Embed shader assets once for both userscript and standalone test player.
-a=source.index('class WebGL2Player');b=source.index(marker,a)
-cas=re.search(r'gl.shaderSource\(fShader, `([^`]+)`\)',source[a:b]).group(1)
-cas=cas.replace('precision mediump float;','precision highp float;\nprecision highp sampler2D;').replace('1.0 / maxRgb','1.0 / max(maxRgb, vec3(1e-6))').replace('inversesqrt(amplifyRgb)','inversesqrt(max(amplifyRgb, vec3(1e-6)))')
-# Upstream takes the texel size from the canvas, which equals the video there. Here the canvas can
-# be larger (Auto/2K/4K output): neighbors must stay one source texel apart, or the reference
-# sharpening fades (USM 4x weaker at 2x output).
-texel='vec2 texelSize = 1.0 / iResolution.xy;'
-assert cas.count(texel)==1
-cas=cas.replace(texel,'vec2 texelSize = 1.0 / vec2(textureSize(tex, 0));')
-shaders={p.stem:p.read_text(encoding='utf-8') for p in sorted(Path('src/shaders').glob('*.glsl'))}
+# cas.glsl (CAS/USM reference, MIT credit on its first line) is appended last, as v10.2.6 did, so the embedded order stays.
+shaders={p.stem:p.read_text(encoding='utf-8') for p in sorted(Path('src/shaders').glob('*.glsl')) if p.stem!='cas'}
 # Neural restoration: weights from src/nn/restore.json (tools/nn/train.py) become shader constants.
 import sys; sys.path.insert(0,'tools')
 from nn_glsl import generate
@@ -25,8 +16,7 @@ shaders['nnFeatures'],shaders['nnApply']=generate('src/nn/restore.json')
 finish=shaders['finish'].split('vec3 finishColor',1)[1].split('void main()',1)[0]
 shaders['rcas']=shaders['rcas'].replace('/* FINISH_COLOR */','vec3 finishColor'+finish)
 shaders['sgsr']=shaders['sgsr'].replace('/* FINISH_COLOR */','vec3 finishColor'+finish)
-cas=cas.replace('vec3 clarityBoost', 'uniform float shadows,deband;uniform bool diagnostic;\nvec3 finishColor'+finish+'\nvec3 clarityBoost')
-cas=cas.replace('fragColor = vec4(color, 1.0);','fragColor = vec4(finishColor(color), 1.0);')
+cas=Path('src/shaders/cas.glsl').read_text(encoding='utf-8').split('\n',1)[1].replace('/* FINISH_COLOR */','vec3 finishColor'+finish)
 shaders['cas']=cas
 # Bound both sharpening methods and avoid amplifying tiny low-contrast differences.
 # Only +-1 level noise/dither is excluded; real low-contrast texture keeps full gain.
