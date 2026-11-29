@@ -597,7 +597,9 @@
         if(this.spatialFailed.has(name))return 'spatial';
         let job=this.spatialJobs.get(name);
         if(!job){job=this.startProgram(spatialSource(this.spatialCode,spatialProfile(u,this.spatialPrecision)));job.frame=this.frames;this.spatialJobs.set(name,job);}
-        if(!wait&&(job.frame===this.frames||this.parallelCompile&&!gl.getProgramParameter(job.program,this.parallelCompile.COMPLETION_STATUS_KHR)))return 'spatial';
+        // Without KHR_parallel_shader_compile the status read blocks until the link ends: give the GPU process 8 frames
+        // first (audit 10.2.4); with it, read as soon as it reports completion.
+        if(!wait&&(this.frames-job.frame<(this.parallelCompile?1:8)||this.parallelCompile&&!gl.getProgramParameter(job.program,this.parallelCompile.COMPLETION_STATUS_KHR)))return 'spatial';
         this.spatialJobs.delete(name);const t0=clock();
         try{this.programs[name]=this.finishProgram(job);}catch(e){this.spatialFailed.add(name);this.diagnostics.event('compile-failed',{name,ms:clock()-t0});console.warn('[BxRestoration] spatial variant failed, using the generic shader',name,e);return 'spatial';}
         // ms: the blocking finish (link status read); frames: how many frames the generic shader drew meanwhile.
@@ -774,8 +776,9 @@
         gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.bindVertexArray(null);gl.activeTexture(gl.TEXTURE0);
       }
     }
-    // Runs the frame's last pass (setting its filterId uniform when given) into target or the canvas.
-    drawFinal(f,target,w,h){if(f.filterId){const p=this.programs[f.name];this.gl.useProgram(p.program);this.gl.uniform1i(this.gl.getUniformLocation(p.program,'filterId'),f.filterId);}
+    // Runs the frame's last pass (setting its filterId uniform, location cached per program) into target or the canvas.
+    drawFinal(f,target,w,h){if(f.filterId){const gl=this.gl,p=this.programs[f.name];gl.useProgram(p.program);
+      if(!Object.hasOwn(p.locations,'filterId'))p.locations.filterId=gl.getUniformLocation(p.program,'filterId');gl.uniform1i(p.locations.filterId,f.filterId);}
       this.draw(f.name,target,w,h,f.textures,f.uniforms);if(this.trace&&f.filterId)this.trace[this.trace.length-1]+='#'+f.filterId;}
     // Shows a frame stored by render(...,outputTarget) on the canvas (exact copy at output size).
     // A deferred slot (render(...,deferFinal)) runs its last pass here, timed with its render().

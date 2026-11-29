@@ -74,7 +74,7 @@
     // A failure (device lost, validation error) stops this renderer for good; the owner falls back to WebGL2.
     fail(reason){if(this.failed)return;this.failed=reason;try{this.onfail?.(reason);}catch{}}
     // GPU budget whose degrade events are logged to the diagnostics.
-    newBudget(){const b=R.createBudget();b.ondegrade=(reason,revision)=>this.diagnostics.event('degrade',{reason,revision});return b;}
+    newBudget(){const b=R.createBudget();b.ondegrade=(reason,revision,step)=>this.diagnostics.event('degrade',{reason,revision,step});return b;}
     // Cached shader module of a WGSL module for this source kind and output format.
     module(name,kind,format){const key=name+'|'+kind+'|'+(format||'');return this.modules[key]??=this.device.createShaderModule({code:wgsl(name,kind,format)});}
     // Compute layout of the fused spatial pass: the imported frame in, a storage texture of this format out.

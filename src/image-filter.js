@@ -47,6 +47,12 @@
   if(rect&&rect.width>0&&rect.height>0&&w&&h)return Math.round(Math.min(rect.height,rect.width*h/w)*dpr);
   return Math.round((screen?.height||0)*dpr);
  }
+ // displayHeight at most every 500 ms per player, at once for a new video size or after the canvas box changes
+ // (ResizeObserver): getBoundingClientRect can force a synchronous layout inside the frame callback after each HUD or
+ // panel write (audit 10.2.4).
+ function shownHeight(player,w,h){const now=performance.now(),c=player.bxShown;
+  if(!player.bxResize&&typeof ResizeObserver==='function'&&player.$canvas instanceof Element){player.bxResize=new ResizeObserver(()=>{player.bxShown=null;});player.bxResize.observe(player.$canvas);}
+  if(c&&c.w===w&&c.h===h&&now-c.at<500)return c.value;player.bxShown={w,h,at:now,value:displayHeight(player,w,h)};return player.bxShown.value;}
  // Settings that do not change the processed image keep the GPU adaptation.
  // streamResolution and preventDrops (play.xbox.com) apply to the next stream: no GPU adaptation reset either.
  const LIVE_KEYS=new Set(['mode','smoothing','hud','hudPosition','desynchronized','renderer','streamResolution','preventDrops']);
@@ -339,7 +345,8 @@
  // Switches the player to engine (canvas visibility, active engine) and restarts the cadence comparison.
  function setRenderer(player,engine){
   if(player.bxRender===engine)return;
-  stopPacer(player);player.bxRender=engine;if(activePlayer===player)activeEngine=engine;
+  // The history of the engine taking over predates the frames the other one drew (audit 10.2.4).
+  stopPacer(player);engine.resetHistory?.();player.bxRender=engine;if(activePlayer===player)activeEngine=engine;
   const gpu=engine!==player.bxEngine,g=player.bxGpu;player.bxDiagnostics?.event('renderer',{to:gpu?'webgpu':'webgl2'});
   if(g)g.canvas.style.visibility=gpu?'visible':'hidden';
   player.$canvas.style.opacity=gpu?'0':'';
@@ -428,7 +435,7 @@
   // Compression-adaptive strengths (QP level from the telemetry; neutral until it is known).
   if(settings.adaptive&&settings.mode==='filtered'&&status.adaptive){const k=status.adaptive.scales;
    renderSettings.cleanup=Math.min(1,settings.cleanup*k.cleanup);renderSettings.deband=Math.min(1,settings.deband*k.deband);renderSettings.detail=Math.min(1,settings.detail*k.detail);}
-  const shown=displayHeight(player,w,h);renderSettings.output=BxRestoration.resolveOutput(settings.output,shown,h);
+  const shown=shownHeight(player,w,h);renderSettings.output=BxRestoration.resolveOutput(settings.output,shown,h);
   chooseRenderer(player,renderSettings,w,h);
   const size=player.bxRender.outputSize(w,h,renderSettings),ow=size.width,oh=size.height;
   if(player.bxMode!==settings.mode){player.bxTimes=[];player.bxCadenceMark=performance.now();player.bxMode=settings.mode;}
@@ -639,7 +646,7 @@
   finally{if(this.gl&&!this.gl.isContextLost())this.gl.useProgram(this.program);}
  };
  proto.destroy=function(){
-  stopDirect(this,'');stopTiming(this);
+  stopDirect(this,'');stopTiming(this);this.bxResize?.disconnect();this.bxResize=null;
   if(activePlayer===this)activePlayer=null;if(activeEngine===this.bxEngine||activeEngine===this.bxRender)activeEngine=null;stopGpu(this);this.bxEngine?.destroy();this.bxEngine=this.bxRender=null;
   if(this.bxListeners){const {reset,lost,restored}=this.bxListeners;for(const name of ['seeking','pause','emptied'])this.$video.removeEventListener(name,reset);this.$canvas.removeEventListener('webglcontextlost',lost);this.$canvas.removeEventListener('webglcontextrestored',restored);this.bxListeners=null;}
   status.mode='waiting';status.lastFrame=0;status.neural='off';api.diagnostic=false;destroy.call(this);

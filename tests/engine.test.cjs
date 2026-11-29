@@ -358,6 +358,8 @@ test('engine pre-warms the default spatial variant and never compiles per frame'
  const name=e.spatialVariant(spatialUniforms);assert.match(name,/^spatial@mediump\./);
  for(let i=0;i<50;i++){e.frames++;assert.equal(e.spatialVariant({...spatialUniforms,deband:.5+i/100}),name);}assert.equal(gl.calls.programs,3);
  const other={...spatialUniforms,debandTaps:2};assert.equal(e.spatialVariant(other),'spatial','generic shader while the new variant compiles');assert.equal(e.spatialVariant(other),'spatial');assert.equal(gl.calls.programs,4);
+ // Audit 10.2.4: without KHR_parallel_shader_compile the link status (a blocking read) waits 8 frames, not 1.
+ for(let i=1;i<8;i++){e.frames++;assert.equal(e.spatialVariant(other),'spatial','frame '+i+': still the generic shader');}
  e.frames++;assert.match(e.spatialVariant(other),/^spatial@mediump\.0\.1\.2\./);assert.equal(gl.calls.programs,4);
  assert.equal(new a.Engine(fakeGl(23),shaders).spatialVariant(spatialUniforms).split('.')[0],'spatial@highp');
  assert.equal(new a.Engine(fakeGl(10),shaders,{spatialVariants:false}).spatialVariant(spatialUniforms),'spatial');});
@@ -458,13 +460,13 @@ test('engine records the passes of each frame, the variant compilation, allocati
  const a=api(),gl=renderGl(),d=a.createDiagnostics(),e=new a.Engine(gl,shaderSet,{diagnostics:d}),video={videoWidth:64,videoHeight:36},base=a.normalize({});
  assert.ok(e.render(video,64,36,base,0));assert.equal(e.trace,null,'no trace outside a measurement');assert.equal(d.report().segments.length,0);
  d.start();assert.ok(e.render(video,64,36,base,.033));assert.ok(e.render(video,64,36,base,.066));
- const custom={...base,cleanup:.5};assert.ok(e.render(video,64,36,custom,.1));assert.ok(e.render(video,64,36,custom,.133));assert.ok(e.render(video,64,36,custom,.166));
+ const custom={...base,cleanup:.5};for(let i=0;i<10;i++)assert.ok(e.render(video,64,36,custom,.1+i/30));
  e.budget.configure({...custom,temporal:1},36);e.budget.degrade();d.stop();
  const r=d.report(),[x,y]=r.segments;assert.equal(r.segments.length,2);
  assert.deepEqual(JSON.parse(JSON.stringify(x.passes)),[{sequence:'upload,spatial@highp.0.1.4.1.0.0.1.1,casFiltered#1',frames:2}]);assert.deepEqual(JSON.parse(JSON.stringify(x.final)),{name:'casFiltered',filterId:1});
- assert.deepEqual(JSON.parse(JSON.stringify(y.passes)),[{sequence:'upload,spatial@highp.1.1.4.1.0.0.1.1,casFiltered#1',frames:2},{sequence:'upload,spatial,casFiltered#1',frames:1}],'the generic shader drew while the variant compiled');
+ assert.deepEqual(JSON.parse(JSON.stringify(y.passes)),[{sequence:'upload,spatial,casFiltered#1',frames:8},{sequence:'upload,spatial@highp.1.1.4.1.0.0.1.1,casFiltered#1',frames:2}],'the generic shader drew while the variant compiled (8 frames without KHR_parallel_shader_compile)');
  const types=r.events.map(v=>v.type);assert.ok(types.includes('compile')&&types.includes('degrade'),types.join(','));
- const compile=r.events.find(v=>v.type==='compile');assert.equal(compile.name,'spatial@highp.1.1.4.1.0.0.1.1');assert.equal(compile.wait,false);assert.equal(compile.frames,1);assert.ok(compile.ms>=0);
+ const compile=r.events.find(v=>v.type==='compile');assert.equal(compile.name,'spatial@highp.1.1.4.1.0.0.1.1');assert.equal(compile.wait,false);assert.equal(compile.frames,8);assert.ok(compile.ms>=0);
  const degrade=r.events.find(v=>v.type==='degrade');assert.match(degrade.reason,/Temporal/);assert.equal(degrade.revision,1);
  assert.ok(!r.events.some(v=>v.type==='target'),'targets allocated before the measurement are not events');
  d.start();assert.ok(e.render(video,128,72,{...custom,output:'72'},.2));const t=d.report().events.find(v=>v.type==='target');assert.ok(t&&t.name==='scaled'&&t.w===128&&t.h===72&&t.bytes===128*72*4&&t.realloc===false,JSON.stringify(t));
@@ -580,3 +582,12 @@ test('temporal frames reuse the previous upload instead of copying it',()=>{
 test('only neural restoration is WebGL2-only in the frame plan',()=>{const a=api(),b=a.createBudget(),plan=s=>a.framePlan(a.normalize(s),b,1920,1080,2560,1440,true);
  assert.equal(a.rendererSupports(plan({temporal:.5,antialias:.5})),true);assert.equal(plan({temporal:.5,antialias:.5}).antialiasPath,'separate');
  assert.equal(a.rendererSupports(plan({neural:1})),false);assert.equal(a.rendererSupports(plan({})),true);});
+// Audit 10.2.4: the WebGPU budget names the step of each reduction in the measurement, like WebGL2.
+test('WebGPU degrade events carry the step',()=>{const G=gpuApi({}).GpuEngine,events=[];
+ const b=G.prototype.newBudget.call({diagnostics:{event:(type,data)=>events.push([type,data])}});b.configure({temporal:1,deband:1},1080);b.degrade();
+ assert.equal(events.length,1);assert.equal(events[0][0],'degrade');assert.equal(events[0][1].step,'temporal');});
+// Audit 10.2.4: the last pass sets filterId from the cached uniform location, not a lookup per frame.
+test('drawFinal looks up the filterId location once per program',()=>{const a=api(),base=renderGl(),looked=[];
+ const gl=new Proxy(base,{get(t,k){if(k==='getUniformLocation')return (_,name)=>{looked.push(name);return {name};};return t[k];}});
+ const e=new a.Engine(gl,shaderSet),video={videoWidth:64,videoHeight:36},s=a.normalize({});
+ for(let i=0;i<5;i++)assert.ok(e.render(video,64,36,s,i/30));assert.equal(looked.filter(n=>n==='filterId').length,1);});
