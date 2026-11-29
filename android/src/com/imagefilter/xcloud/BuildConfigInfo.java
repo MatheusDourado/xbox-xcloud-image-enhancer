@@ -2,7 +2,7 @@ package com.imagefilter.xcloud;
 
 /** App version reported to the panel's configuration export; kept in sync by build.sh. */
 final class BuildConfigInfo {
-    static final String VERSION = "10.2.5";
+    static final String VERSION = "10.2.6";
     /** Not instantiable: holds constants only. */
     private BuildConfigInfo() {}
 }
