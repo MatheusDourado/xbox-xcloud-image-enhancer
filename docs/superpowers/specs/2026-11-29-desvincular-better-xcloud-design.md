@@ -135,7 +135,8 @@ Matheus) e no APK (Poco F7).
 - README, `android/README.md`, `docs/play-xbox-com.md`, `docs/api-imagefilter.md`, `docs/spec4-webgpu.md`,
   `docs/third-party-v8.md`, `AGENTS.md` (mapa sem `script.js`, novo gerado), skill `release` (lista de
   arquivos com versão).
-- Instrução de instalação: desinstalar o userscript antigo da www no Tampermonkey antes de instalar o novo.
+- Instrução de instalação: no Tampermonkey, excluir os **dois** userscripts da v10.2.6 (www e play) e instalar só o novo.
+- Se a www redireciona hoje para o play.xbox.com não foi confirmado; a conferência da www é o primeiro item da pré-release.
 
 ## Restrições
 
