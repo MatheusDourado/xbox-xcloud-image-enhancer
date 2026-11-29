@@ -79,3 +79,39 @@ test('paced FPS tracks successful submissions and summarizes at most four times 
  for(let i=101;i<=220;i++){now=100+i*20;player.$video.currentTime=i*.02;player.updateFrame();raf();}
  assert.equal(s.fpsShown,0);assert.equal(s.pacing,null);assert.ok(s.fpsTreated>49);
 });
+// Audit 10.2.4 E1: with two frames still on the GPU the next one is not treated (no queue growth); it is counted.
+test('updateFrame skips the treatment while the engine reports frames in flight',()=>{
+ const {context,player}=load(null),api=context.window.BxImageFilter;let now=0,busy=false,renders=0;
+ context.performance={now:()=>now};context.screen={height:96};context.requestAnimationFrame=()=>1;
+ const engine={frames:0,budget:{revision:0,cuts:[]},ext:true,outputSize:()=>({width:128,height:96}),render(){renders++;this.frames++;return true;},busy:()=>busy,present:()=>true,diagnostics:{interval(){},dropped(){}}};
+ Object.assign(player,{bxEngine:engine,bxRender:engine,gl:{useProgram(){},isContextLost:()=>false},$canvas:{width:128,height:96},$video:{width:128,height:96},targetFps:60});
+ Object.assign(api.settings,{fluidity:'off'});
+ for(let i=0;i<4;i++){now=100+i*20;player.$video.currentTime=i*.02;player.updateFrame();}
+ assert.equal(renders,4);assert.equal(api.status.busySkipped,0);
+ busy=true;for(let i=4;i<10;i++){now=100+i*20;player.$video.currentTime=i*.02;player.updateFrame();}
+ assert.equal(renders,4,'no frame is queued behind two on the GPU');assert.equal(api.status.busySkipped,6);
+ busy=false;now+=20;player.$video.currentTime=1;player.updateFrame();assert.equal(renders,5,'treatment resumes once the GPU catches up');
+});
+// Audit 10.2.4: the on-screen video height for Auto output is read at most every 500 ms (a layout read can force a
+// synchronous layout), and at once when the video size changes.
+test('Auto output reads the on-screen size at most every 500 ms',()=>{
+ const {context,player}=load(null),api=context.window.BxImageFilter;let now=0,reads=0;
+ context.performance={now:()=>now};context.screen={height:96};context.requestAnimationFrame=()=>1;
+ const engine={frames:0,budget:{revision:0,cuts:[]},ext:true,outputSize:()=>({width:128,height:96}),render(){this.frames++;return true;},present:()=>true,diagnostics:{interval(){},dropped(){}}};
+ Object.assign(player,{bxEngine:engine,bxRender:engine,gl:{useProgram(){},isContextLost:()=>false},$canvas:{width:128,height:96,getBoundingClientRect:()=>{reads++;return {width:256,height:192};}},$video:{width:128,height:96},targetFps:60});
+ Object.assign(api.settings,{fluidity:'off',output:'auto'});
+ for(let i=0;i<100;i++){now=100+i*20;player.$video.currentTime=i*.02;player.updateFrame();}
+ assert.ok(reads>=4&&reads<=5,'reads in 2 s: '+reads);assert.equal(api.status.display,192);
+ const before=reads;player.$video.width=64;player.$video.height=48;now+=20;player.$video.currentTime=3;player.updateFrame();assert.equal(reads,before+1,'a new video size reads at once');
+});
+// Audit 10.2.4: the engine taking over drops its temporal history (it is from frames before the other one drew).
+test('a renderer switch drops the temporal history of the engine that takes over',()=>{
+ const {context,player}=load(null),api=context.window.BxImageFilter;let now=0;const resets={gl:0,gpu:0};
+ context.performance={now:()=>now};context.screen={height:96};context.requestAnimationFrame=()=>1;
+ const fake=k=>({frames:0,budget:{revision:0,cuts:[]},ext:true,renderer:k,outputSize:()=>({width:128,height:96}),render(){this.frames++;return true;},present:()=>true,supports:()=>true,resetHistory(){resets[k]++;},diagnostics:{interval(){},dropped(){},event(){}}});
+ const gl=fake('gl'),gpu=fake('gpu');
+ Object.assign(player,{bxEngine:gl,bxRender:gl,bxGpu:{state:'ready',engine:gpu,canvas:{style:{},width:0,height:0}},gl:{useProgram(){},isContextLost:()=>false},$canvas:{width:128,height:96,style:{},className:''},$video:{width:128,height:96},targetFps:60});
+ Object.assign(api.settings,{fluidity:'off',renderer:'webgpu'});
+ now=100;player.$video.currentTime=0;player.updateFrame();assert.equal(player.bxRender,gpu);assert.equal(resets.gpu,1,'WebGPU takes over without the history of its last turn');
+ gpu.supports=()=>false;now=120;player.$video.currentTime=.02;player.updateFrame();assert.equal(player.bxRender,gl);assert.equal(resets.gl,1);
+});

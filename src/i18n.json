@@ -639,9 +639,9 @@
   "en": "Fewer GPU passes: native output, no gradients or detail.",
   "es": "Menos pasadas en la GPU: salida nativa, sin degradados ni detalle."
  },
- "Mesmos filtros em WebGPU: lê o quadro sem cópia e mede a GPU com timestamp. Temporal e Reconstrução neural continuam no WebGL2. Se falhar, volta ao WebGL2 sem recarregar.": {
-  "en": "Same filters on WebGPU: reads the frame without a copy and times the GPU with timestamps. Temporal and Neural reconstruction stay on WebGL2. If it fails, it falls back to WebGL2 without reloading.",
-  "es": "Mismos filtros en WebGPU: lee el cuadro sin copia y mide la GPU con timestamp. Temporal y Reconstrucción neuronal siguen en WebGL2. Si falla, vuelve a WebGL2 sin recargar."
+ "Mesmos filtros em WebGPU, temporal incluído: lê o quadro sem cópia e mede a GPU com timestamp. A Reconstrução neural continua no WebGL2. Se falhar, volta ao WebGL2 sem recarregar.": {
+  "en": "Same filters on WebGPU, temporal included: reads the frame without a copy and times the GPU with timestamps. Neural reconstruction stays on WebGL2. If it fails, it falls back to WebGL2 without reloading.",
+  "es": "Mismos filtros en WebGPU, temporal incluido: lee el cuadro sin copia y mide la GPU con timestamp. La Reconstrucción neuronal sigue en WebGL2. Si falla, vuelve a WebGL2 sin recargar."
  },
  "Mostrar +1 aviso": {
   "en": "Show +1 warning",
@@ -1203,9 +1203,9 @@
   "en": "Temporal turned off to preserve smoothness (antialiasing moves to the spatial pass)",
   "es": "Temporal desactivado para preservar la fluidez (el antialiasing pasa al pase espacial)"
  },
- "Temporal e Reconstrução neural só rodam no WebGL2: usando WebGL2": {
-  "en": "Temporal and Neural reconstruction only run on WebGL2: using WebGL2",
-  "es": "Temporal y Reconstrucción neuronal solo funcionan en WebGL2: usando WebGL2"
+ "Reconstrução neural só roda no WebGL2: usando WebGL2": {
+  "en": "Neural reconstruction only runs on WebGL2: using WebGL2",
+  "es": "La Reconstrucción neuronal solo funciona en WebGL2: usando WebGL2"
  },
  "Tratada": {
   "en": "Treated",

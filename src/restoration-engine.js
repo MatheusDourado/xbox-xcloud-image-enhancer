@@ -6,6 +6,7 @@
   // v9 defaults come from tools/eval (docs/historico/analysis-v9.md): same sharpness as the clean
   // render with the highest fidelity on xCloud-like H.264 streams.
   const defaults = Object.freeze({mode:'filtered',fluidity:'off',capture:'video',adaptive:true,hud:'off',hudPosition:'top-left',smoothing:0,neural:0,cleanup:0,deband:.6,chroma:.75,detail:0,temporal:0,upscale:true,output:'auto',antialias:0,gpuBudget:6,sharpness:2,scaler:'easu',processing:'cas',sharpening:'usm',spatialMode:'selective',lumaSharpen:true,noiseFloor:4,processingMode:'performance',contrast:1,saturation:1,shadows:0,desynchronized:false,renderer:'auto',streamResolution:'1080p',preventDrops:true});
+  // Validates raw settings: defaults overridden by each known value that is allowed or in range.
   function normalize(value={}) {
     if(!value || typeof value!=='object')value={};
     const result={...defaults};
@@ -38,6 +39,10 @@
   }
   // Monotonic clock for the measurement's events and compile times (Date.now where performance is absent: node tests).
   const clock=typeof performance!=='undefined'?()=>performance.now():()=>Date.now();
+  // Audit 10.2.4 E1: frames a renderer may have on the GPU before the next one is skipped instead of queued, and the
+  // age after which a frame stops counting (a fence or queue wait that never settles must not freeze the picture).
+  const MAX_IN_FLIGHT=2,FLIGHT_TIMEOUT_MS=250;
+  // True when the previous temporal frame has the same size and is newer by under 0.25 s (history reusable).
   function historyValid(previous,time,w,h){return !!previous && previous.w===w && previous.h===h && time>previous.time && time-previous.time<.25;}
   // Auto renders at the height the video occupies on screen in physical pixels, so
   // FSR and sharpening happen at final size instead of the compositor's bilinear
@@ -54,13 +59,16 @@
   // 2/3 at 1.04/1.26, so strength = 0.2 + 0.4 x sharpness (3 -> 1.4, 4.5 -> 2.0, the upstream value).
   // Sharpness 0 skips the edge step (threshold above any vote): plain bilinear scaling, no sharpening.
   function sgsrParams(sharpness){return sharpness>0?{sharp:.2+.4*sharpness,threshold:20/255}:{sharp:1,threshold:4};}
+  // Output size for an output setting ('native' or a height): height from the setting, width keeps the aspect.
   function outputSize(w,h,output){const height=/^\d+$/.test(output)?Number(output):h;return {width:Math.round(w*height/h),height};}
   // ondegrade(reason, revision, step): set by the engines to date each reduction in the measurement (an event).
   // Audit C02: cuts[] keeps every reduction of this budget, in order ({step, reason, revision, at: ms of the clock,
   // source: 'timer' or 'cadence'}); reason is only the last one. A cut lasts until the budget is reset (a change of
   // the image settings, Restaurar, a new GPU limit or api.restoreBudget()): there is no automatic recovery.
   function createBudget(){return {limitMs:3,values:[],p95:null,cadenceOver:0,fenceOver:0,over:0,temporalAllowed:true,neuralAllowed:true,debandScale:1,debandTaps:4,antialiasAllowed:true,cleanupAllowed:true,enhanceAllowed:true,outputCap:Infinity,settings:defaults,sourceHeight:1080,revision:0,reason:'',cuts:[],ondegrade:null,
+  // Stores the normalized settings and the source video height the budget decisions refer to.
   configure(settings,height){this.settings=normalize(settings);this.sourceHeight=height;},
+  // Output setting after the budget's output cap: 'native' when the capped height does not exceed the source.
   outputFor(settings){
     if(settings.mode!=='filtered'||settings.gpuBudget===0||settings.output==='native'||this.outputCap===Infinity)return settings.output;
     const height=Math.min(Number(settings.output),this.outputCap);
@@ -91,6 +99,7 @@
   cutState(settings=this.settings){const s=settings;return {temporal:s.temporal>0&&!this.temporalAllowed,antialias:s.antialias>0&&!this.antialiasAllowed,
     neural:s.neural>0&&!this.neuralAllowed,deband:s.deband>0&&this.debandScale<1,cleanup:s.cleanup>0&&!this.cleanupAllowed,enhance:(s.detail>0||s.chroma>0)&&!this.enhanceAllowed,
     output:this.outputCap===Infinity?null:this.outputCap};},
+  // Counts windows with frames shown below ratio x reference; three in a row trigger degrade('cadence').
   cadence(reference,current,ratio=.95){
     if(this.limitMs===0)return;
     if(!Number.isFinite(reference)||reference<=0||!Number.isFinite(current))return;
@@ -124,6 +133,7 @@
   // without overload, while a sustained 30% fall still reduces.
   // 45 FPS splits the two targets (the live rate is about 30 or 60, lower only on a weak network).
   function cadenceMargin(direct,reference){return direct?.95:reference>45?.8:.9;}
+  // Measurement recorder: per-configuration segments (GPU times, intervals, frame tickets), events, timeline, report().
   function createDiagnostics(){
     // One segment per distinct configuration: returning to an earlier one (e.g. the adaptive QP level)
     // continues its segment, with time counted only while it is current. Besides the GPU time, each
@@ -144,13 +154,16 @@
     // It is not the time to the screen (compositor and scanout) nor the input lag (controller to photon).
     let recording=false,segments=[],byKey=new Map(),current=null,gpuCount=0,raw={frame:0,cost:0},disjoints=0,started=null,startedAt=0,ended=null,stopReason=null,metadata={},timeline=[],timelineCut=false,events=[],eventsCut=false,frameRows=[],frameCut=false,frameId=0;
     const GPU_LIMIT=120000,RAW_LIMIT=300000,TIMELINE_LIMIT=3600,EVENT_LIMIT=500,FRAME_LIMIT=20000,INTERVALS=['display','arrival','server','wait','cpu','late','pipeline','treated'],HITCHES=['display','arrival','server'],COST=['cpu','late','pipeline','treated'];
+    // Milliseconds since the measurement start on the monotonic clock, rounded to 0.1 ms.
     const since=t=>Math.round((t-startedAt)*10)/10;
+    // Value at quantile p of an ascending-sorted array (null when empty); round: 2 decimals.
     const percentile=(a,p)=>a.length?a[Math.ceil(a.length*p)-1]:null,round=v=>Math.round(v*100)/100;
     // Interval series: count, mean, deviation and maximum are exact and percentiles come from 0.1 ms bins,
     // so the summary covers the whole segment however long; only the raw samples stop at RAW_LIMIT per pool
     // (samplesTruncated). Two pools: the frame intervals (display/arrival/server/wait, as in schema 2) and the
     // per-frame costs (cpu/late/pipeline), so the new series do not shorten the raw record of the old ones.
     const series=pool=>({pool,n:0,sum:0,sq:0,max:null,bins:new Map(),samples:[],cut:false});
+    // Adds a sample to an interval series: exact count/sum/squares/max, a 0.1 ms bin and the raw sample up to RAW_LIMIT.
     function push(x,v){x.n++;x.sum+=v;x.sq+=v*v;if(x.max===null||v>x.max)x.max=v;const b=Math.round(v*10);x.bins.set(b,(x.bins.get(b)||0)+1);
       if(raw[x.pool]<RAW_LIMIT){x.samples.push(round(v));raw[x.pool]++;}else x.cut=true;}
     // Hitches (display/arrival/server): intervals over 1.5x the median, i.e. a frame shown late. Not for waits.
@@ -162,14 +175,18 @@
       return {count:x.n,meanMs:mean,p50:median,p95:at(.95),p99:at(.99),maxMs:x.max,deviationMs:Math.sqrt(Math.max(0,x.sq/x.n-mean*mean)),
         hitches:hitches?bins.reduce((a,[b,c])=>b/10>median*1.5?a+c:a,0):null,samplesMs:x.samples,samplesTruncated:x.cut};}
     return {
+      // Whether a measurement is recording; startedAt: its Date.now() start.
       get active(){return recording;},get startedAt(){return started;},
+      // Starts a new measurement: clears every segment, series, event and frame row and keeps meta as metadata.
       start(meta={}){recording=true;segments=[];byKey=new Map();current=null;gpuCount=0;raw={frame:0,cost:0};disjoints=0;started=Date.now();startedAt=clock();ended=null;stopReason=null;metadata=meta;timeline=[];timelineCut=false;events=[];eventsCut=false;frameRows=[];frameCut=false;frameId=0;},
+      // Ends the recording, keeping the data; reason is reported as stopReason.
       stop(reason=null){if(!recording)return;recording=false;ended=Date.now();stopReason=reason;},
+      // Segment for this frame's config (JSON key), created or resumed; null when not recording or past 256 configs.
       frame(config,time){if(!recording)return null;const key=JSON.stringify(config);
         if(current?.key!==key){if(current)current.activeMs+=current.last-current.since;
           let segment=byKey.get(key);
           if(!segment){if(segments.length>=256){this.stop('limite de 256 configurações');return null;}
-            segment={key,config,frames:0,visits:0,activeMs:0,since:time,last:time,dropped:0,skipped:0,gpu:[],gpuMethod:null,passes:new Map(),final:null,finalScheduled:0,finalExecuted:0,presented:0,discarded:0,repeated:0};for(const k of INTERVALS)segment[k]=series(COST.includes(k)?'cost':'frame');segments.push(segment);byKey.set(key,segment);}
+            segment={key,config,frames:0,visits:0,activeMs:0,since:time,last:time,dropped:0,skipped:0,busy:0,gpu:[],gpuMethod:null,passes:new Map(),final:null,finalScheduled:0,finalExecuted:0,presented:0,discarded:0,repeated:0};for(const k of INTERVALS)segment[k]=series(COST.includes(k)?'cost':'frame');segments.push(segment);byKey.set(key,segment);}
           segment.visits++;segment.since=segment.last=time;current=segment;}
         current.frames++;current.last=time;return current;
       },
@@ -210,20 +227,27 @@
       // (receive to the submission of the treated frame) are only fed while a measurement is active.
       interval(kind,ms,segment=null){const target=segment&&segments.includes(segment)?segment:current;
         if(!recording||!target||!INTERVALS.includes(kind)||!Number.isFinite(ms)||ms<0&&kind!=='late')return;push(target[kind],ms);},
+      // Adds n frames dropped by the pacer to the current segment.
       dropped(n){if(recording&&current&&n>0)current.dropped+=n;},
+      // Adds n frames left untreated because the GPU still had MAX_IN_FLIGHT frames (audit 10.2.4 E1).
+      busy(n){if(recording&&current&&n>0)current.busy+=n;},
+      // Adds n frames skipped by the <video> element to the current segment.
       skipped(n){if(recording&&current&&n>0)current.skipped+=n;},
       // One row per second of stream telemetry, t in seconds since the start; at most an hour.
       timeline(entry){if(!recording)return;if(timeline.length>=TIMELINE_LIMIT){timelineCut=true;return;}const row={t:round((Date.now()-started)/1000)};
         for(const [k,v] of Object.entries(entry))row[k]=typeof v==='number'?(Number.isFinite(v)?(k==='bitsPerPixel'?Math.round(v*1e4)/1e4:round(v)):null):v??null;timeline.push(row);},
+      // Merges meta into the report metadata while recording.
       annotate(meta){if(recording)Object.assign(metadata,meta);},
+      // Counts a GPU disjoint event (the pending timer queries were discarded).
       disjoint(){if(recording)disjoints++;},
+      // Measurement report (schema 4): limits, frame rows, per-segment summaries, timeline and events.
       report(){return {schema:4,version:'10.2.4',build:globalThis.BxBuild??null,started,ended,stopReason,recording,metadata,disjoints,
         sampleLimit:{gpu:GPU_LIMIT,intervals:RAW_LIMIT,timeline:TIMELINE_LIMIT,events:EVENT_LIMIT,frames:FRAME_LIMIT},truncated:gpuCount>=GPU_LIMIT||raw.frame>=RAW_LIMIT||raw.cost>=RAW_LIMIT||timelineCut||eventsCut||frameCut||segments.length>=256,eventsTruncated:eventsCut,
         // Schema 4 (audit C09): frames = [id, segment, renderedMs, presentedMs, state]; passes[] lists the sequences
         // as scheduled (a deferred last pass is marked @present); presentation says how many of them ran.
         frames:{columns:['id','segment','renderedMs','presentedMs','state'],rows:frameRows,truncated:frameCut},
         segments:segments.map(segment=>{const {config,frames,visits,gpu,dropped,skipped}=segment,durationMs=segment.activeMs+(segment===current?segment.last-segment.since:0);
-          const sorted=[...gpu].sort((a,b)=>a-b),row={config,frames,durationMs,drawFps:durationMs>0?(frames-visits)*1000/durationMs:null,pacerDropped:dropped,videoSkipped:skipped,
+          const sorted=[...gpu].sort((a,b)=>a-b),row={config,frames,durationMs,drawFps:durationMs>0?(frames-visits)*1000/durationMs:null,pacerDropped:dropped,videoSkipped:skipped,gpuBusySkipped:segment.busy,
             passes:[...segment.passes].sort((a,b)=>b[1]-a[1]).map(([sequence,count])=>({sequence,frames:count})),final:segment.final,
             presentation:{finalScheduled:segment.finalScheduled,finalExecuted:segment.finalExecuted,presented:segment.presented,discarded:segment.discarded,repeated:segment.repeated},
             gpu:{method:segment.gpuMethod,fenceScope:segment.fenceScope??null,count:gpu.length,p50:percentile(sorted,.5),p95:percentile(sorted,.95),p99:percentile(sorted,.99),samplesMs:[...gpu]}};
@@ -234,6 +258,7 @@
   // getStats with the real values: on play.xbox.com the site's getStats may have its decoding time capped
   // (BxPlayStream, src/play/prelude.js); our telemetry and measurements always read the native one.
   function readStats(target){return typeof BxPlayStream!=='undefined'&&BxPlayStream?.realStats?BxPlayStream.realStats(target):target.getStats();}
+  // Snapshot of the <video> size and playback quality plus the peer's inbound-rtp video rows with codec.
   async function captureVideoStats(video,peer){
     const quality=video?.getVideoPlaybackQuality?.();
     const result={time:Date.now(),video:video?{width:video.videoWidth,height:video.videoHeight,currentTime:video.currentTime,totalVideoFrames:quality?.totalVideoFrames??null,droppedVideoFrames:quality?.droppedVideoFrames??null}:null,rtc:[]};
@@ -281,6 +306,7 @@
     }
     return intervals.length>=.75*expected?intervalStats(intervals):null;
   }
+  // Mean, deviation, p95 and hitches (> 1.5x median) of frame intervals in ms; null under 3 samples.
   function intervalStats(d){
     if(d.length<3)return null;
     const sorted=[...d].sort((a,b)=>a-b),median=sorted[Math.floor(sorted.length/2)],mean=d.reduce((a,b)=>a+b,0)/d.length;
@@ -326,12 +352,14 @@
       since??=now;
       if(now-since>=(mode==='balanced'?up:down)){mode=mode==='balanced'?'max':'balanced';since=null;}
       return mode;}};}
+  // Fluidez frame pacer (balanced or max): add() queues frames, tick(now) returns the one to show.
   function createPacer(mode='balanced',{minDelay=3,lead=4,maxQueue=2}={}){
     const queue=[],deltas=[],transits=[];let lastP=null,lastRef=null,clock=null,grid=null,offset=null,cadence=null,dropped=0,extra=null;
     // Cadence: median of recent intervals, so missing source frames (a 2x interval) do not stretch it,
     // snapped to exact 30/60 FPS when close. A mean of 34 ms (30 FPS, 2% missing) drifted the grid.
     function updateCadence(d){if(d>2&&d<200){deltas.push(d);if(deltas.length>30)deltas.shift();}
       if(deltas.length>=5){const m=[...deltas].sort((a,b)=>a-b)[deltas.length>>1];cadence=Math.abs(m-1000/30)<2?1000/30:Math.abs(m-1000/60)<1?1000/60:m;}}
+    // Sets f.p, the frame's display time, from its clock (RTP, frame or arrival) plus the transit delay.
     function schedule(f){
       // Clocks: 'rtp' (rVFC RTP times, from 0), 'frame' (VideoFrame times, monotonic since boot) or
       // 'arrival'. A change of clock, or a jump of more than a second (stall, RTP restart), restarts the
@@ -364,8 +392,11 @@
     }
     return {
       mode,
+      // Frames in the queue; the other getters: queue copy, dropped count, smoothed extra delay and cadence (ms).
       get queued(){return queue.length;},get pending(){return queue.slice();},get dropped(){return dropped;},get extraDelayMs(){return extra;},get cadenceMs(){return cadence;},
+      // Queues a frame; past maxQueue+1 the oldest are dropped and counted.
       add(frame){queue.push(frame);while(queue.length>maxQueue+1){queue.shift();dropped++;}return frame;},
+      // Gives an RTP time to the newest queued frame with neither RTP time nor schedule; false if none.
       attach(rtp){for(let i=queue.length-1;i>=0;i--)if(queue[i].rtp==null&&queue[i].p==null){queue[i].rtp=rtp;return true;}return false;},
       // Returns the frame to show at this display refresh (or null to keep the current one).
       tick(now){
@@ -381,6 +412,7 @@
         const delay=now-f.arrival;extra=extra===null?delay:extra*.9+delay*.1;
         return f;
       },
+      // Empties the queue and forgets cadence, clocks, delays and the drop count.
       reset(){queue.length=0;deltas.length=0;transits.length=0;lastP=lastRef=clock=grid=offset=cadence=extra=null;dropped=0;}
     };
   }
@@ -405,6 +437,7 @@
   // quantizer. Level 0 (QP <= 20, clean stream) to 1 (QP >= 36, heavy compression), in steps of 0.1;
   // QP 28 is neutral (all scales 1), so typical streams keep the measured v9 strengths.
   function compressionLevel(qp){if(!Number.isFinite(qp))return null;const t=Math.min(1,Math.max(0,(qp-20)/16));return Math.round(t*t*(3-2*t)*10)/10;}
+  // Strength multipliers for cleanup, deband and detail at a compression level (0-1); all 1 when unknown.
   function compressionScales(level){if(level===null||!Number.isFinite(level))return {cleanup:1,deband:1,detail:1};
     return {cleanup:.6+.8*level,deband:.6+.8*level,detail:1.2-.4*level};}
   // One-tap starting points. natural = Spec 3 defaults (docs/historico/spec3-implementacao.md); v9 = the previous defaults (docs/historico/analysis-v9.md); console = sharpness
@@ -417,6 +450,7 @@
     clean:{label:'Bitrate baixo',description:'Mais limpeza de blocos e degradês para streams muito comprimidos.',values:{sharpness:2.5,cleanup:.8,deband:.6,chroma:.75,detail:.1,sharpening:'usm',lumaSharpen:true,neural:0,temporal:0,antialias:0,output:'auto'}},
     light:{label:'Leve',description:'Menos passes na GPU: saída nativa, sem degradês nem detalhe.',values:{sharpness:3,cleanup:.35,deband:0,chroma:.5,detail:0,sharpening:'usm',lumaSharpen:true,neural:0,temporal:0,antialias:0,output:'native'}},
   });
+  // Key of the preset whose values all match the settings, else 'custom'.
   function presetOf(settings){for(const [key,p] of Object.entries(presets))if(Object.entries(p.values).every(([k,v])=>settings[k]===v))return key;return 'custom';}
   // Indented JSON with each samplesMs array on one line (one number per line would multiply the size).
   function reportText(report){return JSON.stringify(report,(k,v)=>k==='samplesMs'&&Array.isArray(v)?'@@'+JSON.stringify(v)+'@@':v,2).replace(/"@@(\[[^"]*\])@@"/g,'$1');}
@@ -441,7 +475,9 @@
     const deband=u.deband>0,taps=deband&&u.debandTaps>0?Math.min(4,Math.ceil(u.debandTaps)):0;
     return {precision,cleanup:u.cleanup>0,deband,taps,chroma:u.chroma>0,detail:u.detail>0,antialias:u.antialias>0,quantize:!!u.quantize,selective:!!u.selective};
   }
+  // Cache key of a spatial profile: its fields joined with '.' (booleans as 1/0).
   function spatialKey(p){return [p.precision,p.cleanup,p.deband,p.taps,p.chroma,p.detail,p.antialias,p.quantize,p.selective].map(v=>v===true?1:v===false?0:v).join('.');}
+  // Spatial shader source with the profile's #define lines inserted after its #version line.
   function spatialSource(code,p){
     const lines=['#define SPATIAL_FIXED 1','#define SPATIAL_PRECISION '+p.precision,'#define SPATIAL_TAPS '+p.taps.toFixed(1),'#define SPATIAL_QUANTIZE '+p.quantize,'#define SPATIAL_SELECTIVE '+p.selective];
     for(const k of ['cleanup','deband','chroma','detail','antialias'])lines.push('#define SPATIAL_'+k.toUpperCase()+' '+(p[k]?1:0));
@@ -451,8 +487,8 @@
   function sgsrSource(code,precision){const at=code.indexOf('\n');return code.slice(0,at+1)+'#define SGSR_PRECISION '+precision+'\n'+code.slice(at+1);}
   // What one frame runs, shared by the WebGL2 and WebGPU renderers (Spec 4): the filters left on by the
   // budget and their strengths, the scaler and the last pass with its uniforms. Each renderer only turns
-  // this into draws. Neural restoration, temporal and the separate AA pass after it are WebGL2-only
-  // (gl: true); the WebGPU renderer hands such a frame back to WebGL2 (rendererSupports).
+  // this into draws. Neural restoration is WebGL2-only (gl: true); the WebGPU renderer hands such a frame back to
+  // WebGL2 (rendererSupports). Temporal and the separate AA run on both since the 10.2.4 audit.
   // floatTargets: whether Qualidade gets 16-bit float targets (then the spatial pass does not dither).
   function framePlan(s,budget,w,h,outW,outH,floatTargets,diagnostic=false){
     const filtered=s.mode==='filtered',quality=s.processingMode==='quality',plan={filtered,quality,neural:0,spatial:null,temporal:0,antialias:0,scaler:null,final:null,gl:false};
@@ -479,7 +515,7 @@
     else{const method=s.sharpening==='native'?s.processing:s.sharpening;
       const name=s.mode!=='original'&&method==='rcas'?'rcas':filtered?'casFiltered':'cas';
       plan.final={name,key:'data',filterId:method==='usm'?1:2,uniforms:{iResolution:[outW,outH],qualityMode:filtered&&quality,rcasStrength:s.sharpness/10,haloMargin:(2+s.sharpness)/255,noiseFloor:s.noiseFloor/255,lumaSharpen:s.lumaSharpen,sharpenFactor:s.mode==='original'?0:s.mode==='cas'?s.sharpness/1.2:s.sharpness/(quality?1:1.2),brightness:1,contrast:filtered?s.contrast:1,saturation:filtered?s.saturation:1,shadows:filtered?s.shadows:0,deband:filtered?s.deband*budget.debandScale:0,diagnostic}};}
-    plan.gl=plan.neural>0||plan.temporal>0;
+    plan.gl=plan.neural>0;
     return plan;
   }
   // Whether the WebGPU renderer draws this plan; otherwise the frame goes to WebGL2 (same image).
@@ -495,6 +531,7 @@
   // docs/spec4-webgpu.md were met: an image equivalent to WebGL2 and a GPU cost equal or lower than WebGL2
   // in a 30 FPS session. Entries are adapter {vendor, architecture} pairs; none qualified so far.
   const AUTO_WEBGPU=Object.freeze([]);
+  // 'webgpu' only for an adapter listed in AUTO_WEBGPU, else 'webgl2'.
   function autoRenderer(adapter){return adapter&&AUTO_WEBGPU.some(a=>a.vendor===adapter.vendor&&a.architecture===adapter.architecture)?'webgpu':'webgl2';}
   // Configuration of one frame in the measurement (diagnostics segment), shared by both renderers.
   function segmentConfig(s,budget,w,h,outW,outH,revision,diagnostic,floatTargets,renderer){
@@ -510,6 +547,8 @@
     constructor(gl,shaders,options={}){
       this.gl=gl;this.renderer='webgl2';this.programs={};this.targets={};this.queries=[];this.budget=this.newBudget();this.previous=null;this.frames=0;this.diagnostics=options.diagnostics||createDiagnostics();this.ext=gl.getExtension('EXT_disjoint_timer_query_webgl2');
       this.fenceTiming=!this.ext&&typeof gl.fenceSync==='function';this.fence=null;this.fenceAt=-Infinity;this.fenceValues=[];this.fenceGeneration=0;this.gpuEstimate=null;
+      // flights: one fence per rendered frame until the GPU finishes it (busy(), audit 10.2.4 E1).
+      this.flights=[];this.canFence=typeof gl.fenceSync==='function';
       this.floatTargets=!!gl.getExtension('EXT_color_buffer_float');
       this.spatialPrecision=spatialPrecision(gl,options.spatialPrecision);this.spatialCode=options.spatialVariants===false?null:shaders.spatial||null;
       this.spatialJobs=new Map();this.spatialUsed=new Map();this.spatialFailed=new Set();this.parallelCompile=gl.getExtension('KHR_parallel_shader_compile');
@@ -525,23 +564,27 @@
         // be finished, blocking, inside the second frame).
         if(this.spatialCode){const d=defaults;this.spatialVariant({cleanup:d.cleanup,deband:d.deband,chroma:d.chroma,detail:d.detail,antialias:d.antialias,debandTaps:4,quantize:true,selective:d.spatialMode==='selective'},true);
           if(options.settings){const plan=framePlan(normalize(options.settings),this.budget,1920,1080,1920,1080,this.floatTargets);if(plan.spatial)this.spatialVariant(plan.spatial,true);}}
-        this.input=gl.createTexture();this.configure(this.input);
+        // Two upload textures (audit 10.2.4 E4): with temporal they alternate, so the previous raw frame is the other one.
+        this.inputs=[gl.createTexture(),gl.createTexture()];for(const t of this.inputs)this.configure(t);this.inputIndex=0;this.input=this.inputs[0];
       }catch(e){this.destroy();throw e;}finally{gl.bindVertexArray(null);}
       // Time spent compiling in the constructor (programs and pre-warmed variants): reported in the measurement metadata.
       this.warmMs=clock()-t0;
     }
+    // New GPU budget whose reductions are logged as 'degrade' events in the measurement.
     newBudget(){const b=createBudget();b.ondegrade=(reason,revision,step)=>this.diagnostics.event('degrade',{reason,revision,step});return b;}
     // Compilation in two halves: start() issues the work without waiting, finish() reads the status
     // (which waits for the compiler) and deletes the shader objects.
     startProgram(fragment){const gl=this.gl,program=gl.createProgram(),objects=[];
       for(const [kind,code]of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){const s=gl.createShader(kind);objects.push(s);gl.shaderSource(s,code);gl.compileShader(s);gl.attachShader(program,s);}
       gl.linkProgram(program);return {program,objects};}
+    // Second half: checks the link (throws the shader or program log and deletes it) and frees the shaders.
     finishProgram({program,objects}){const gl=this.gl;try{
       if(!gl.getProgramParameter(program,gl.LINK_STATUS)){
         for(const s of objects)if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));
         throw new Error(gl.getProgramInfoLog(program));}
       return {program,locations:{}};
     }catch(e){gl.deleteProgram(program);throw e;}finally{for(const s of objects)gl.deleteShader(s);}}
+    // Compiles and links a fragment shader with the shared vertex shader, blocking.
     compile(fragment){return this.finishProgram(this.startProgram(fragment));}
     // Program name for the spatial pass with these uniforms. A new profile is compiled once and kept
     // (up to 8, least recently used out); until it is ready the generic shader draws, so a settings or
@@ -555,7 +598,9 @@
         if(this.spatialFailed.has(name))return 'spatial';
         let job=this.spatialJobs.get(name);
         if(!job){job=this.startProgram(spatialSource(this.spatialCode,spatialProfile(u,this.spatialPrecision)));job.frame=this.frames;this.spatialJobs.set(name,job);}
-        if(!wait&&(job.frame===this.frames||this.parallelCompile&&!gl.getProgramParameter(job.program,this.parallelCompile.COMPLETION_STATUS_KHR)))return 'spatial';
+        // Without KHR_parallel_shader_compile the status read blocks until the link ends: give the GPU process 8 frames
+        // first (audit 10.2.4); with it, read as soon as it reports completion.
+        if(!wait&&(this.frames-job.frame<(this.parallelCompile?1:8)||this.parallelCompile&&!gl.getProgramParameter(job.program,this.parallelCompile.COMPLETION_STATUS_KHR)))return 'spatial';
         this.spatialJobs.delete(name);const t0=clock();
         try{this.programs[name]=this.finishProgram(job);}catch(e){this.spatialFailed.add(name);this.diagnostics.event('compile-failed',{name,ms:clock()-t0});console.warn('[BxRestoration] spatial variant failed, using the generic shader',name,e);return 'spatial';}
         // ms: the blocking finish (link status read); frames: how many frames the generic shader drew meanwhile.
@@ -565,9 +610,11 @@
       if(this.spatialUsed.size>8){const [old]=this.spatialUsed.keys();this.spatialUsed.delete(old);gl.deleteProgram(this.programs[old].program);delete this.programs[old];}
       return name;
     }
+    // Binds texture and sets linear filtering with clamp-to-edge wrapping.
     configure(texture){const gl=this.gl;gl.bindTexture(gl.TEXTURE_2D,texture);
       for(const p of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,p,gl.LINEAR);
       for(const p of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,p,gl.CLAMP_TO_EDGE);}
+    // Render target name at w x h (RGBA16F when precise and float targets exist, else RGBA8), reallocated on change.
     target(name,w,h,precise=false){const gl=this.gl,fp=precise&&this.floatTargets;this.usedTargets?.add(name);let t=this.targets[name];if(t&&t.w===w&&t.h===h&&t.fp===fp)return t;
       if(t){gl.deleteTexture(t.texture);gl.deleteFramebuffer(t.fbo);}
       this.diagnostics.event('target',{name,w,h,bytes:w*h*(fp?8:4),realloc:!!t});
@@ -587,6 +634,7 @@
       gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]);
       if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw incompleteFbo();return t;
     }
+    // Draws a full-screen triangle with program name into target (null = canvas), binding textures and uniforms.
     draw(name,target,w,h,textures={},uniforms={}){
       const gl=this.gl,p=this.programs[name];if(this.trace)this.trace.push(name);gl.bindVertexArray(this.vao);gl.bindFramebuffer(gl.FRAMEBUFFER,target?target.fbo:null);gl.viewport(0,0,w,h);gl.useProgram(p.program);
       // Cache misses too (null): shared uniform sets name uniforms some programs lack.
@@ -599,9 +647,19 @@
       }
       gl.drawArrays(gl.TRIANGLES,0,3);
     }
+    // Deletes the GPU timer queries of a pending sample (one, or two for a deferred frame).
     dropQuery(item){for(const q of [].concat(item.q))this.gl.deleteQuery(q);}
     // A slot leaving the pacer without being presented: its render() time still counts, its frame was discarded.
     flushSlot(t){if(t.pendingQuery){this.queries.push(t.pendingQuery);t.pendingQuery=null;}t.final=null;this.diagnostics.discarded(t.ticket);t.ticket=null;}
+    // Drops the fences of frames the GPU finished (status read without blocking) or sent over FLIGHT_TIMEOUT_MS ago;
+    // a lost context drops them all.
+    pruneFlights(){const gl=this.gl;if(gl.isContextLost()){this.flights=[];return;}const now=performance.now();
+      this.flights=this.flights.filter(f=>{if(now-f.at<FLIGHT_TIMEOUT_MS&&gl.getSyncParameter(f.sync,gl.SYNC_STATUS)!==gl.SIGNALED)return true;gl.deleteSync(f.sync);return false;});}
+    // Frames rendered and not yet finished by the GPU.
+    get inFlight(){return this.flights.length;}
+    // True with MAX_IN_FLIGHT frames still on the GPU: the caller skips the next frame instead of queuing it.
+    busy(){this.pruneFlights();return this.flights.length>=MAX_IN_FLIGHT;}
+    // Reads finished GPU timer queries into the budget and the measurement; a disjoint drops them all.
     poll(){const gl=this.gl;if(!this.ext)return;
       if(gl.getParameter(this.ext.GPU_DISJOINT_EXT)){for(const item of this.queries)this.dropQuery(item);this.queries=[];this.diagnostics.disjoint();return;}
       // A deferred frame (render + present) is one sample made of two queries.
@@ -613,6 +671,7 @@
     // counts work queued before it), shown as an estimate and never used to reduce the treatment.
     startFence(start,mode,segment,scope){const gl=this.gl,sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);if(!sync)return;gl.flush();
       this.fenceAt=start;this.fence={sync,start,mode,segment,scope,generation:this.fenceGeneration,checked:null};setTimeout(()=>this.pollFence(),1);}
+    // Checks the pending fence every 1 ms up to 250 ms, then records it in the GPU estimate (p50/p95).
     pollFence(){const gl=this.gl,f=this.fence;if(!f)return;
       if(gl.isContextLost()){this.fence=null;return;}
       const now=performance.now(),signaled=gl.getSyncParameter(f.sync,gl.SYNC_STATUS)===gl.SIGNALED,gap=f.checked===null?0:now-f.checked;
@@ -626,6 +685,7 @@
       this.fenceValues.push(ms);if(this.fenceValues.length>30)this.fenceValues.shift();
       const sorted=[...this.fenceValues].sort((a,b)=>a-b);this.gpuEstimate={fenceScope:f.scope,p50:sorted[(sorted.length-1)>>1],p95:sorted[Math.ceil(sorted.length*.95)-1],count:sorted.length};
     }
+    // Output size for these settings after the budget (reset on a new GPU limit); polls timer queries first.
     outputSize(w,h,settings){
       if(this.budget.limitMs!==settings.gpuBudget){this.resetBudget();this.budget.limitMs=settings.gpuBudget;}
       this.budget.configure(settings,h);this.poll();
@@ -650,10 +710,11 @@
       this.usedTargets=new Set();this.trace=segment?['upload']:null;
       if(this.ext&&this.queries.length<4){q=gl.createQuery();gl.beginQuery(this.ext.TIME_ELAPSED_EXT,q);}
       try{
+        const plan=framePlan(s,this.budget,w,h,outW,outH,this.floatTargets,diagnostic);this.effective=planEffective(plan,s,this.budget);
+        if(plan.temporal>0)this.inputIndex^=1;this.input=this.inputs[this.inputIndex];
         gl.activeTexture(gl.TEXTURE0);this.configure(this.input);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
         gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
         let source=this.input;
-        const plan=framePlan(s,this.budget,w,h,outW,outH,this.floatTargets,diagnostic);this.effective=planEffective(plan,s,this.budget);
         if(plan.filtered){
           // Neural restoration first: trained on decoded stream luma (tools/nn), needs float targets.
           if(plan.neural>0){
@@ -674,14 +735,14 @@
             // so fine periodic detail does not alias into a false pattern before the coarse search.
             this.draw('downsample',low,qw,qh,{source:this.input});
             // Audit C06: the fine search compares the raw frame with the previous raw frame (same signal as the
-            // coarse search), not with the processed history; the history is only blended. One copy at source size.
-            const raw=this.target('raw'+index,w,h),prevRaw=this.target('raw'+(index^1),w,h);
-            this.draw('copy',raw,w,h,{source:this.input});
+            // coarse search), not with the processed history; the history is only blended. The previous raw frame is
+            // the other upload texture (audit 10.2.4 E4: no copy).
+            const prevRaw=this.inputs[this.inputIndex^1];
             const valid=historyValid(this.previous,time,w,h);
             const cut=this.target('cut',1,1);this.draw('cut',cut,1,1,{source:low.texture,previous:prevLow.texture});
             const motion=this.target('motion',Math.max(1,Math.ceil(w/16)),Math.max(1,Math.ceil(h/16)));
             gl.bindTexture(gl.TEXTURE_2D,motion.texture);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
-            this.draw('motion',motion,motion.w,motion.h,{source:low.texture,previous:prevLow.texture,cut:cut.texture,fullSource:raw.texture,fullPrevious:prevRaw.texture},{validHistory:valid});
+            this.draw('motion',motion,motion.w,motion.h,{source:low.texture,previous:prevLow.texture,cut:cut.texture,fullSource:this.input,fullPrevious:prevRaw},{validHistory:valid});
             const temporal=this.target('history'+index,w,h,true);
             this.draw('temporal',temporal,w,h,{source,history:history.texture,motion:motion.texture},{temporal:valid?plan.temporal:0});source=temporal.texture;
             this.historyIndex=index; // Ping-pong retains both histories without two extra copies.
@@ -706,6 +767,8 @@
         const ticket=segment?this.diagnostics.rendered(segment,!!deferredSlot,!outputTarget):null;
         if(outputTarget){const t=this.targets[outputTarget];if(t)t.ticket=ticket;}else this.lastPresented=ticket;
         if(this.fenceTiming&&!this.fence&&started-this.fenceAt>=500)this.startFence(started,s.mode,segment,deferredSlot?'before-final':'full-frame');
+        // Flushed at once: an offscreen frame (Fluidez slot) may otherwise wait for the next canvas draw to reach the GPU.
+        if(this.canFence){this.pruneFlights();const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);if(sync){this.flights.push({sync,at:performance.now()});gl.flush();}}
         this.frames++;return true;
       }finally{this.trace=null;
         if(q){gl.endQuery(this.ext.TIME_ELAPSED_EXT);const item={q,mode:s.mode,revision,segment};if(deferredSlot)deferredSlot.pendingQuery=item;else this.queries.push(item);}
@@ -716,7 +779,9 @@
         gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.bindVertexArray(null);gl.activeTexture(gl.TEXTURE0);
       }
     }
-    drawFinal(f,target,w,h){if(f.filterId){const p=this.programs[f.name];this.gl.useProgram(p.program);this.gl.uniform1i(this.gl.getUniformLocation(p.program,'filterId'),f.filterId);}
+    // Runs the frame's last pass (setting its filterId uniform, location cached per program) into target or the canvas.
+    drawFinal(f,target,w,h){if(f.filterId){const gl=this.gl,p=this.programs[f.name];gl.useProgram(p.program);
+      if(!Object.hasOwn(p.locations,'filterId'))p.locations.filterId=gl.getUniformLocation(p.program,'filterId');gl.uniform1i(p.locations.filterId,f.filterId);}
       this.draw(f.name,target,w,h,f.textures,f.uniforms);if(this.trace&&f.filterId)this.trace[this.trace.length-1]+='#'+f.filterId;}
     // Shows a frame stored by render(...,outputTarget) on the canvas (exact copy at output size).
     // A deferred slot (render(...,deferFinal)) runs its last pass here, timed with its render().
@@ -727,19 +792,23 @@
       else this.draw('copy',null,t.w,t.h,{source:t.texture});gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.bindVertexArray(null);gl.activeTexture(gl.TEXTURE0);
       // Audit C09: the frame on screen now (its segment receives the display/wait intervals).
       this.diagnostics.presented(t.ticket);this.lastPresented=t.ticket;return true;}
+    // Frees the 'paced' slots, discarding their frames; keepTargets only closes their pending query and ticket.
     releasePaced(keepTargets=false){const gl=this.gl;for(const [name,t] of Object.entries(this.targets))if(name.startsWith('paced')){
       if(keepTargets){this.flushSlot(t);continue;}
       if(t.pendingQuery)this.dropQuery(t.pendingQuery);this.diagnostics.discarded(t.ticket);gl.deleteTexture(t.texture);gl.deleteFramebuffer(t.fbo);delete this.targets[name];}}
+    // Drops the temporal history so the next frame starts without it.
     resetHistory(){this.previous=null;}
+    // Fresh budget: drops pending timer queries, the temporal history and the fence estimate.
     resetBudget(){for(const item of this.queries)this.dropQuery(item);this.queries=[];for(const t of Object.values(this.targets))if(t.pendingQuery){this.dropQuery(t.pendingQuery);t.pendingQuery=null;}this.budget=this.newBudget();this.resetHistory();this.fenceGeneration++;this.fenceValues=[];this.gpuEstimate=null;}
+    // Deletes every GL object the engine owns (targets, programs, queries, fence, pending compiles).
     destroy(){const gl=this.gl;
       for(const t of Object.values(this.targets)){gl.deleteTexture(t.texture);if(t.second)gl.deleteTexture(t.second);gl.deleteFramebuffer(t.fbo);}
       for(const p of Object.values(this.programs))gl.deleteProgram(p.program);
       for(const item of this.queries)this.dropQuery(item);for(const t of Object.values(this.targets))if(t.pendingQuery)this.dropQuery(t.pendingQuery);
-      if(this.fence){gl.deleteSync(this.fence.sync);this.fence=null;}
+      if(this.fence){gl.deleteSync(this.fence.sync);this.fence=null;}for(const f of this.flights||[])gl.deleteSync(f.sync);this.flights=[];
       for(const job of this.spatialJobs?.values()||[]){gl.deleteProgram(job.program);for(const s of job.objects)gl.deleteShader(s);}this.spatialJobs?.clear();this.spatialUsed?.clear();
-      gl.deleteTexture(this.input);gl.deleteBuffer(this.buffer);gl.deleteVertexArray(this.vao);this.targets={};this.programs={};this.queries=[];
+      for(const t of this.inputs||[])gl.deleteTexture(t);gl.deleteBuffer(this.buffer);gl.deleteVertexArray(this.vao);this.targets={};this.programs={};this.queries=[];
     }
   }
-  globalThis.BxRestoration={readStats,createAutoFluidity,autoRenderer,AUTO_WEBGPU,framePlan,planEffective,rendererSupports,segmentConfig,sgsrParams,sgsrSource,spatialPrecision,spatialProfile,spatialKey,spatialSource,liveCadence,cadenceMargin,streamSummary,qpFromBitsPerPixel,compressionLevel,compressionScales,presets,presetOf,createPacer,createRtpClock,frameStats,serverCadenceStats,applySmoothing,h264Profile,decoderSummary,createDiagnostics,captureVideoStats,downloadReport,Engine,defaults,normalize,historyValid,createBudget,outputSize,resolveOutput};
+  globalThis.BxRestoration={MAX_IN_FLIGHT,FLIGHT_TIMEOUT_MS,readStats,createAutoFluidity,autoRenderer,AUTO_WEBGPU,framePlan,planEffective,rendererSupports,segmentConfig,sgsrParams,sgsrSource,spatialPrecision,spatialProfile,spatialKey,spatialSource,liveCadence,cadenceMargin,streamSummary,qpFromBitsPerPixel,compressionLevel,compressionScales,presets,presetOf,createPacer,createRtpClock,frameStats,serverCadenceStats,applySmoothing,h264Profile,decoderSummary,createDiagnostics,captureVideoStats,downloadReport,Engine,defaults,normalize,historyValid,createBudget,outputSize,resolveOutput};
 })();

@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>bench</title>
+<body style="margin:0;background:#000;color:#fff">
+<video id="v" muted playsinline loop style="position:absolute;left:0;top:0;width:8px;height:8px"></video>
+<canvas id="gl" style="position:absolute;left:0;top:0;width:640px;height:360px"></canvas>
+<canvas id="gpu" style="position:absolute;left:0;top:0;width:640px;height:360px"></canvas>
+<canvas id="stress" width="2560" height="1440" style="position:absolute;left:660px;top:0;width:64px;height:36px"></canvas>
+<pre id="result" style="position:absolute;top:380px"></pre>
+<script>
+const Q=new URLSearchParams(location.search);
+document.write('<script src="'+(Q.get('bundle')||'/output/restoration.bundle.js')+'"><\/script><script src="bench.js"><\/script>');
+</script>

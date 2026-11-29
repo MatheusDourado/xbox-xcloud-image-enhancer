@@ -1,0 +1,4 @@
+# Project-scoped Codex config (loaded for trusted projects). Shared instructions live in AGENTS.md.
+[mcp_servers.codebase-memory]
+command = "codebase-memory-mcp"
+args = []

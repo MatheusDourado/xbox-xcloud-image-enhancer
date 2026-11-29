@@ -48,14 +48,15 @@ probe=r'''
   // Audit 3.5: WebGPU segments list their passes too (import of the decoded frame first, the deferred last pass marked @present).
   const seg=report.segments.find(s=>s.config.renderer==='webgpu'),seq=seg.passes[0]?.sequence||'';
   check(seg.passes.length>0&&/^import,/.test(seq)&&/@present$/.test(seq)&&seg.final&&seg.final.name===seq.split(',').pop().replace(/[#@].*$/,'')&&seg.cpu.count>0,'WebGPU segments list their passes and the main-thread cost ('+seq+')');}
- // Temporal is WebGL2-only: the frames go back to WebGL2 and return once it is off. A measurement started
- // before the switch keeps recording (audit R10): each renderer only adds its own segments.
+ // Temporal runs on WebGPU (audit 10.2.4). Neural restoration is WebGL2-only: its frames go back to WebGL2 and return
+ // once it is off. A measurement started before the switch keeps recording (audit R10): each renderer only adds its segments.
  check(await api.startMeasurement(),'Measurement starts before the renderer switch');await wait(300);
- api.update({temporal:.5});check(await until(()=>api.status.renderer.active==='webgl2'),'Temporal hands the frames back to WebGL2');
+ api.update({temporal:.5});check(await until(()=>api.status.renderer.active==='webgpu'&&player.bxGpu?.engine?.effective?.temporal>0),'Temporal stays on WebGPU');
+ api.update({temporal:0,neural:1});check(await until(()=>api.status.renderer.active==='webgl2'),'Neural restoration hands the frames back to WebGL2');
  check(gpuCanvas().style.visibility==='hidden'&&player.$canvas.style.opacity==='','WebGL2 canvas is visible again');
  check(/WebGL2/.test(api.status.renderer.reason),'The panel status says why');
  await wait(400);check(api.measuring,'The measurement is still recording on WebGL2');
- api.update({temporal:0});check(await until(()=>api.status.renderer.active==='webgpu'),'WebGPU resumes when temporal is off');
+ api.update({neural:0});check(await until(()=>api.status.renderer.active==='webgpu'),'WebGPU resumes when neural restoration is off');
  await wait(400);
  {let report=null;BxRestoration.downloadReport=r=>{report=r;};const r=await api.exportMeasurement();const renderers=report?[...new Set(report.segments.map(s=>s.config.renderer))]:null;
   check(r===report&&r.saved===true&&report.metadata.api==='webgpu'&&renderers.includes('webgpu')&&renderers.includes('webgl2')&&report.segments.every(s=>s.frames>0),'A renderer switch during the recording only adds segments: the export names both renderers',renderers);

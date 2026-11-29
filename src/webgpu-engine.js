@@ -1,32 +1,47 @@
 /* WebGPU renderer (Spec 4, docs/spec4-webgpu.md): the frames of Engine (WebGL2) drawn with the WGSL ports in
    src/webgpu, embedded by tools/build.py as BxWgsl. Shared with WebGL2: BxRestoration.framePlan (what each
    frame runs and with which uniforms), the spatial profiles, the budget and the diagnostics. Only resources,
-   frame import and draws live here. Neural restoration and temporal stay in WebGL2 (rendererSupports). */
+   frame import and draws live here. Neural restoration stays in WebGL2 (rendererSupports); temporal and the separate
+   AA run here too since the 10.2.4 audit. */
 (() => {
   const R=globalThis.BxRestoration;
   const t=globalThis.BxI18n?.t||((s,...a)=>s.replace(/\{(\d)\}/g,(m,i)=>a[i]??m));
   // Field order of each WGSL uniform struct (all f32; padded to 16 bytes).
   const PACK={
+    // Strengths: cleanup, deband, chroma, detail, antialias, then taps, quantize and selective.
     spatial:u=>[u.cleanup,u.deband,u.chroma,u.detail,u.antialias,u.debandTaps,u.quantize?1:0,u.selective?1:0],
+    // Params: output size.
     easu:(u,w,h)=>[w,h,0,0],
+    // Params: resolution, strengths, color finish, halo limiter and flags (filterId, quality, luma, diagnostic).
     cas:u=>[u.iResolution[0],u.iResolution[1],u.sharpenFactor,u.brightness,u.contrast,u.saturation,u.shadows,u.deband,u.haloMargin,u.noiseFloor,u.filterId,u.qualityMode?1:0,u.lumaSharpen?1:0,u.diagnostic?1:0,0,0],
+    // Params: output size, RCAS strength, halo limiter, color finish and flags.
     rcas:(u,w,h)=>[w,h,u.rcasStrength,u.haloMargin,u.noiseFloor,u.contrast,u.saturation,u.shadows,u.deband,u.diagnostic?1:0,u.lumaSharpen?1:0,0],
+    // Params: output size, sharpness, edge threshold, color finish and diagnostic flag.
     sgsr:(u,w,h)=>[w,h,u.sharp,u.threshold,u.brightness,u.contrast,u.saturation,u.shadows,u.deband,u.diagnostic?1:0,0,0],
+    // No parameters: one zeroed vec4.
     copy:()=>[0,0,0,0],
+    // Temporal passes (audit 10.2.4): output size; none; output size and validHistory; strength; AA amount.
+    downsample:(u,w,h)=>[w,h,0,0],cut:()=>[0,0,0,0],motion:(u,w,h)=>[w,h,u.validHistory?1:0,0],temporal:u=>[u.temporal,0,0,0],antialias:u=>[u.amount,0,0,0],
   };
   // Shader file and pipeline constants of each pass name used by framePlan.
-  const SHADER={spatial:'spatial',easu:'easu',cas:'cas',casFiltered:'cas',rcas:'rcas',sgsr:'sgsr',copy:'copy'};
+  const SHADER={spatial:'spatial',easu:'easu',cas:'cas',casFiltered:'cas',rcas:'rcas',sgsr:'sgsr',copy:'copy',downsample:'downsample',cut:'cut',motion:'motion',temporal:'temporal',antialias:'antialias'};
   const CONSTANTS={cas:{LIMIT:0},casFiltered:{LIMIT:1}};
   // Spatial variant: the same profile as the WebGL2 variants, as pipeline-overridable constants.
   function spatialConstants(p){const b=v=>v?1:0;return {FIXED:1,CLEANUP:b(p.cleanup),DEBAND:b(p.deband),CHROMA:b(p.chroma),DETAIL:b(p.detail),ANTIALIAS:b(p.antialias),TAPS:p.taps,QUANTIZE:b(p.quantize),SELECTIVE:b(p.selective)};}
   // WGSL files of each module after common.wgsl: the spatial filters are one function (spatial.wgsl) with a
   // fragment entry (texture source) and a compute entry (workgroup tile of the imported frame).
-  const PARTS={spatial:['spatial','spatial-fs'],spatialCompute:['spatial','spatial-cs']};
+  // cut, motion and temporal read more than one texture: multi.wgsl declares bindings 3-6 of the 'multi' layout.
+  const PARTS={spatial:['spatial','spatial-fs'],spatialCompute:['spatial','spatial-cs'],cut:['multi','cut'],motion:['multi','motion'],temporal:['multi','temporal']};
+  // Pipelines of the temporal path, [pass, layout kind, target format], built on first use (temporalReady).
+  const TEMPORAL=[['downsample','tex','rgba8unorm'],['cut','multi','rgba8unorm'],['motion','multi','rgba8unorm'],['temporal','multi','rgba16float'],
+    ['antialias','tex','rgba8unorm'],['antialias','tex','rgba16float'],['copy','tex','rgba16float']];
+  // WGSL source of a module: common.wgsl plus its parts, with source type and LOAD/SAMPLE for kind ext or tex.
   function wgsl(name,kind,format){let code=[globalThis.BxWgsl.common,...(PARTS[name]||[name]).map(p=>globalThis.BxWgsl[p])].join('\n');const ext=kind==='ext';
     if(format)code=code.replaceAll('OUT_FORMAT',format);
     return code.replaceAll('SRC_TYPE',ext?'texture_external':'texture_2d<f32>').replaceAll('LOAD(','loadSource(').replaceAll('SAMPLE(','sampleSource(')+
       (ext?'\nfn loadSource(c:vec2i)->vec4f{return textureLoad(source,c);}\nfn sampleSource(uv:vec2f)->vec4f{return textureSampleBaseClampToEdge(source,linearSampler,uv);}\n'
         :'\nfn loadSource(c:vec2i)->vec4f{return textureLoad(source,c,0);}\nfn sampleSource(uv:vec2f)->vec4f{return textureSampleLevel(source,linearSampler,uv,0.0);}\n');}
+  // Whether source is a decoded frame (VideoFrame or <video>), imported as an external texture.
   const isFrame=s=>typeof VideoFrame!=='undefined'&&s instanceof VideoFrame||typeof HTMLVideoElement!=='undefined'&&s instanceof HTMLVideoElement;
   const SLOTS=16,PENDING=4;
   class GpuEngine {
@@ -35,6 +50,8 @@
       this.device=device;this.context=context;this.format=format;this.options=options;this.diagnostics=options.diagnostics||R.createDiagnostics();this.budget=this.newBudget();
       this.frames=0;this.previous=null;this.floatTargets=true;this.fenceTiming=false;this.gpuEstimate=null;this.targets={};this.pipelines=new Map();this.jobs=new Map();this.failedVariants=new Set();
       this.modules={};this.uniforms=new Map();this.failed=null;this.onfail=null;this.renderer='webgpu';
+      // flights: rendered frames ({at, done}) until the queue reports them done (busy(), audit 10.2.4 E1).
+      this.flights=[];
       // Fused compute spatial pass for decoded frames (task 5), off unless options.compute: measured slower than
       // the copy pass + fragment spatial pass on the Adreno 825 (4.1 against 3.2 ms per 1280p frame in a burst)
       // and on the Iris Xe (2.55 against 2.15 ms), docs/spec4-webgpu.md.
@@ -42,9 +59,13 @@
       this.timestamps=device.features.has('timestamp-query');this.ext=this.timestamps?{}:null;this.pending=[];this.free=[];this.nextQuery=0;
       if(this.timestamps){this.querySet=device.createQuerySet({type:'timestamp',count:SLOTS*4});this.resolve=device.createBuffer({size:SLOTS*256,usage:GPUBufferUsage.QUERY_RESOLVE|GPUBufferUsage.COPY_SRC});}
       const entry=(binding,resource)=>({binding,visibility:GPUShaderStage.FRAGMENT|GPUShaderStage.COMPUTE,...resource});
-      this.layouts={tex:device.createBindGroupLayout({entries:[entry(0,{buffer:{type:'uniform'}}),entry(1,{texture:{sampleType:'float'}}),entry(2,{sampler:{type:'filtering'}})]}),
-        ext:device.createBindGroupLayout({entries:[entry(0,{buffer:{type:'uniform'}}),entry(1,{externalTexture:{}}),entry(2,{sampler:{type:'filtering'}})]})};
-      this.pipelineLayouts={tex:device.createPipelineLayout({bindGroupLayouts:[this.layouts.tex]}),ext:device.createPipelineLayout({bindGroupLayouts:[this.layouts.ext]})};
+      const tex=b=>entry(b,{texture:{sampleType:'float'}});
+      this.layouts={tex:device.createBindGroupLayout({entries:[entry(0,{buffer:{type:'uniform'}}),tex(1),entry(2,{sampler:{type:'filtering'}})]}),
+        ext:device.createBindGroupLayout({entries:[entry(0,{buffer:{type:'uniform'}}),entry(1,{externalTexture:{}}),entry(2,{sampler:{type:'filtering'}})]}),
+        // Temporal passes: the source plus up to four more textures (multi.wgsl).
+        multi:device.createBindGroupLayout({entries:[entry(0,{buffer:{type:'uniform'}}),tex(1),entry(2,{sampler:{type:'filtering'}}),tex(3),tex(4),tex(5),tex(6)]})};
+      this.pipelineLayouts={tex:device.createPipelineLayout({bindGroupLayouts:[this.layouts.tex]}),ext:device.createPipelineLayout({bindGroupLayouts:[this.layouts.ext]}),
+        multi:device.createPipelineLayout({bindGroupLayouts:[this.layouts.multi]})};
       this.sampler=device.createSampler({magFilter:'linear',minFilter:'linear',addressModeU:'clamp-to-edge',addressModeV:'clamp-to-edge'});
       this.dummy=device.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM});
       device.lost.then(info=>this.fail(t('Dispositivo WebGPU perdido: {0}',info.message||info.reason)));
@@ -52,23 +73,29 @@
     }
     // A failure (device lost, validation error) stops this renderer for good; the owner falls back to WebGL2.
     fail(reason){if(this.failed)return;this.failed=reason;try{this.onfail?.(reason);}catch{}}
-    newBudget(){const b=R.createBudget();b.ondegrade=(reason,revision)=>this.diagnostics.event('degrade',{reason,revision});return b;}
+    // GPU budget whose degrade events are logged to the diagnostics.
+    newBudget(){const b=R.createBudget();b.ondegrade=(reason,revision,step)=>this.diagnostics.event('degrade',{reason,revision,step});return b;}
+    // Cached shader module of a WGSL module for this source kind and output format.
     module(name,kind,format){const key=name+'|'+kind+'|'+(format||'');return this.modules[key]??=this.device.createShaderModule({code:wgsl(name,kind,format)});}
     // Compute layout of the fused spatial pass: the imported frame in, a storage texture of this format out.
     computeLayout(format){const key='extc:'+format;if(!this.pipelineLayouts[key]){const v=GPUShaderStage.COMPUTE;
       this.layouts[key]=this.device.createBindGroupLayout({entries:[{binding:0,visibility:v,buffer:{type:'uniform'}},{binding:1,visibility:v,externalTexture:{}},{binding:2,visibility:v,sampler:{type:'filtering'}},{binding:3,visibility:v,storageTexture:{access:'write-only',format}}]});
       this.pipelineLayouts[key]=this.device.createPipelineLayout({bindGroupLayouts:[this.layouts[key]]});}return key;}
+    // Compiles (once) the fused spatial compute pipeline for a format and constants; returns the shared promise.
     buildCompute(format,constants){const key=this.pipelineKey('spatialCompute','ext',format,constants);
       if(this.pipelines.has(key))return Promise.resolve(this.pipelines.get(key));let job=this.jobs.get(key);if(job)return job;
       const layout=this.pipelineLayouts[this.computeLayout(format)],module=this.module('spatialCompute','ext',format);
       job=this.device.createComputePipelineAsync({layout,compute:{module,entryPoint:'cs',constants}})
         .then(p=>{this.pipelines.set(key,p);this.jobs.delete(key);return p;},e=>{this.jobs.delete(key);this.failedVariants.add(key);throw e;});
       this.jobs.set(key,job);return job;}
+    // That compute pipeline if compiled, else null (starting the build unless it failed before).
     readyCompute(format,constants){const key=this.pipelineKey('spatialCompute','ext',format,constants);const p=this.pipelines.get(key);if(p)return p;
       if(!this.failedVariants.has(key))this.buildCompute(format,constants).catch(e=>console.warn('[BxWebGPU] compute pipeline failed',key,e));return null;}
+    // Compute pipeline of the spatial variant for these uniforms, or the generic one while it compiles.
     computePipeline(u,format){const c=spatialConstants(R.spatialProfile(u,'highp'));return this.readyCompute(format,c)||this.readyCompute(format,{FIXED:0});}
     // Pipeline for a pass, created asynchronously. ready() returns it or null while it compiles.
     pipelineKey(name,kind,format,constants){return [name,kind,format,JSON.stringify(constants||{})].join('|');}
+    // Compiles (once) the render pipeline of a pass; returns the shared promise, failures go to failedVariants.
     build(name,kind,format,constants={}){const key=this.pipelineKey(name,kind,format,constants);
       if(this.pipelines.has(key))return Promise.resolve(this.pipelines.get(key));
       let job=this.jobs.get(key);if(job)return job;
@@ -76,6 +103,7 @@
       job=this.device.createRenderPipelineAsync({layout:this.pipelineLayouts[kind],vertex:{module,entryPoint:'vs'},fragment:{module,entryPoint:'fs',targets:[{format}],constants},primitive:{topology:'triangle-list'}})
         .then(p=>{this.pipelines.set(key,p);this.jobs.delete(key);return p;},e=>{this.jobs.delete(key);this.failedVariants.add(key);throw e;});
       this.jobs.set(key,job);return job;}
+    // The compiled pipeline of a pass, or null while it compiles (starting the build unless it failed before).
     ready(name,kind,format,constants={}){const key=this.pipelineKey(name,kind,format,constants);const p=this.pipelines.get(key);if(p)return p;
       if(!this.failedVariants.has(key))this.build(name,kind,format,constants).catch(e=>console.warn('[BxWebGPU] pipeline failed',key,e));return null;}
     // Spatial pipeline for these uniforms: the compiled variant once ready, the generic one meanwhile (generic: true).
@@ -95,14 +123,24 @@
     // Compute pipelines of the fused spatial pass: the generic ones and the default variant.
     warmCompute(){const d=R.defaults,profile=spatialConstants(R.spatialProfile({cleanup:d.cleanup,deband:d.deband,chroma:d.chroma,detail:d.detail,antialias:d.antialias,debandTaps:4,quantize:true,selective:d.spatialMode==='selective'},'highp'));
       return Promise.all([this.buildCompute('rgba8unorm',{FIXED:0}),this.buildCompute('rgba16float',{FIXED:0}),this.buildCompute('rgba8unorm',profile)]);}
+    // New texture for render, sampling, storage and copies; fp: rgba16float, else rgba8unorm.
     texture(w,h,fp){return this.device.createTexture({size:[w,h],format:fp?'rgba16float':'rgba8unorm',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});}
+    // Named intermediate texture of this size and precision, reallocated only when either changes.
     target(name,w,h,fp=false){this.usedTargets?.add(name);let t=this.targets[name];if(t&&t.w===w&&t.h===h&&t.fp===fp)return t;
       this.diagnostics.event('target',{name,w,h,bytes:w*h*(fp?8:4),realloc:!!t});
       t?.texture.destroy();t={w,h,fp,format:fp?'rgba16float':'rgba8unorm'};t.texture=this.texture(w,h,fp);t.view=t.texture.createView();this.targets[name]=t;return t;}
+    // Uniform buffer for key (grown when needed), filled with values as f32.
     uniform(key,values){let b=this.uniforms.get(key);const size=Math.ceil(values.length/4)*16;
       if(!b||b.size<size){b?.destroy();b=this.device.createBuffer({size,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});this.uniforms.set(key,b);}
       const data=new Float32Array(size/4);data.set(values);this.device.queue.writeBuffer(b,0,data);return b;}
+    // Bind group for layout kind: uniforms (or a dummy), the source resource and the linear sampler.
     bind(kind,buffer,resource){return this.device.createBindGroup({layout:this.layouts[kind],entries:[{binding:0,resource:{buffer:buffer||this.dummy}},{binding:1,resource},{binding:2,resource:this.sampler}]});}
+    // Bind group of the 'multi' layout: views[0] is the source, views[1..4] t1..t4 (unused ones repeat the source).
+    bindMulti(buffer,views){const entries=[{binding:0,resource:{buffer:buffer||this.dummy}},{binding:1,resource:views[0]},{binding:2,resource:this.sampler}];
+      for(let i=1;i<=4;i++)entries.push({binding:i+2,resource:views[i]||views[0]});return this.device.createBindGroup({layout:this.layouts.multi,entries});}
+    // Whether every temporal pipeline is compiled; the first call starts their builds (audit 10.2.4: until then the
+    // frames that need them stay in WebGL2, so none is lost while they compile).
+    temporalReady(){let ok=true;for(const [name,kind,format] of TEMPORAL)if(!this.ready(name,kind,format))ok=false;return ok;}
     // Records one full-screen pass. ts: {begin,end} query indices of the frame's first or last pass.
     pass(encoder,pipeline,group,view,ts){const d={colorAttachments:[{view,loadOp:'clear',storeOp:'store',clearValue:[0,0,0,1]}]};
       if(ts&&(ts.begin!=null||ts.end!=null)){d.timestampWrites={querySet:this.querySet};if(ts.begin!=null)d.timestampWrites.beginningOfPassWriteIndex=ts.begin;if(ts.end!=null)d.timestampWrites.endOfPassWriteIndex=ts.end;}
@@ -117,30 +155,45 @@
     // tap of the spatial pass converts YUV again each time and costs more (docs/spec4-webgpu.md). Other
     // sources (canvas, ImageBitmap: tests) are copied by the queue.
     // trace (measurement only): 'import' is the external-texture copy pass, 'upload' the queue copy.
-    importFrame(source,w,h,passes,trace=null){const input=this.target('input',w,h);
+    importFrame(source,w,h,passes,trace=null,name='input'){const input=this.target(name,w,h);
       if(isFrame(source)){const ext=this.device.importExternalTexture({source});const p=this.ready('copy','ext','rgba8unorm');if(!p)return null;
         passes.push({pipeline:p,group:this.bind('ext',null,ext),view:input.view});trace?.push('import');}
       else{this.device.queue.copyExternalImageToTexture({source},{texture:input.texture},[w,h]);trace?.push('upload');}
       return input;}
     // The last pass of a frame: its pipeline for a target format and its uniform values.
     finalPass(f,format){const name=f.name,p=this.ready(name,'tex',format,CONSTANTS[name]);return p;}
+    // Packed uniform values of the frame's last pass for output size w x h.
     finalValues(f,w,h){return PACK[SHADER[f.name]]({...f.uniforms,filterId:f.filterId},w,h);}
+    // Output size after the GPU budget's reduction; also reconfigures the budget and reads finished timings.
     outputSize(w,h,settings){
       if(this.budget.limitMs!==settings.gpuBudget){this.resetBudget();this.budget.limitMs=settings.gpuBudget;}
       this.budget.configure(settings,h);this.poll();
       return R.outputSize(w,h,this.budget.outputFor(settings));
     }
-    // Whether this renderer draws a frame with these settings (neural restoration and temporal: WebGL2 only).
-    supports(rawSettings,w,h,outW,outH){const s=R.normalize(rawSettings);return R.rendererSupports(R.framePlan(s,this.budget,w,h,outW,outH,true));}
+    // Whether this renderer draws a frame with these settings: not neural restoration (WebGL2 only), nor temporal
+    // until its pipelines are compiled.
+    supports(rawSettings,w,h,outW,outH){const s=R.normalize(rawSettings),plan=R.framePlan(s,this.budget,w,h,outW,outH,true);return R.rendererSupports(plan)&&(!(plan.temporal>0)||this.temporalReady());}
+    // First timestamp query index of a free slot, or null without timestamps or with 4 frames pending.
     nextQueries(){if(!this.timestamps||this.pending.length>=PENDING)return null;const q=(this.nextQuery%SLOTS)*4;this.nextQuery++;return q;}
     // Copies the frame's timestamps (begin/end of render, and of present when deferred) to a mappable buffer.
     collect(encoder,item){if(!item)return;const n=item.parts*2,read=this.free.pop()||this.device.createBuffer({size:32,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
       // Resolve offsets must be multiples of 256: one 256-byte block per frame slot.
       const at=item.q/4*256;encoder.resolveQuerySet(this.querySet,item.q,n,this.resolve,at);encoder.copyBufferToBuffer(this.resolve,at,read,0,n*8);item.read=read;this.pending.push(item);}
+    // Reads the frame's timestamps asynchronously into item.ms (GPU time in ms, null on failure).
     mapPending(item){item.read.mapAsync(GPUMapMode.READ).then(()=>{const v=new BigUint64Array(item.read.getMappedRange());let ns=0;for(let i=0;i<item.parts;i++)ns+=Number(v[i*2+1]-v[i*2]);item.read.unmap();
         item.ms=ns/1e6;item.done=true;this.free.push(item.read);},()=>{item.done=true;item.ms=null;});}
+    // Monotonic clock of the in-flight ages.
+    now(){return performance.now();}
+    // Records a submitted frame until onSubmittedWorkDone settles (resolved or rejected, as on a lost device).
+    track(){const f={at:this.now(),done:false},done=()=>{f.done=true;};this.flights.push(f);this.device.queue.onSubmittedWorkDone().then(done,done);}
+    // Frames still on the GPU, sent under FLIGHT_TIMEOUT_MS ago (a wait that never settles stops counting).
+    get inFlight(){const now=this.now();this.flights=this.flights.filter(f=>!f.done&&now-f.at<R.FLIGHT_TIMEOUT_MS);return this.flights.length;}
+    // True with BxRestoration.MAX_IN_FLIGHT frames still on the GPU: the caller skips the next one instead of queuing it.
+    busy(){return !this.failed&&this.inFlight>=R.MAX_IN_FLIGHT;}
+    // Feeds finished GPU timings, in order, to the budget and diagnostics when still of the current revision.
     poll(){while(this.pending.length&&this.pending[0].done){const item=this.pending.shift();
       if(item.ms!=null&&item.ms>=0&&item.revision===this.budget.revision){this.budget.sample(item.ms,item.mode);this.diagnostics.sample(item.segment,item.ms,'timestamp');}}}
+    // Draws one frame per BxRestoration.framePlan to the canvas or a named slot; false when it cannot (yet).
     render(source,outW,outH,rawSettings,time,diagnostic=false,outputTarget=null,deferFinal=false){
       if(this.failed)return false;
       const s=R.normalize(rawSettings),w=source.videoWidth||source.displayWidth||source.width,h=source.videoHeight||source.displayHeight||source.height;
@@ -156,14 +209,30 @@
       try{
         // A decoded frame with spatial filters: the fused compute pass reads it directly (no input copy).
         let input=null,src=null;
-        if(plan.spatial&&this.computeSpatial&&isFrame(source)){const t=this.target('spatial',w,h,plan.quality),p=this.computePipeline(plan.spatial,t.format);
+        const temporal=plan.temporal>0;if(temporal)this.inputIndex=(this.inputIndex||0)^1;const inputName=this.inputIndex?'input1':'input';
+        if(plan.spatial&&this.computeSpatial&&isFrame(source)&&!temporal){const t=this.target('spatial',w,h,plan.quality),p=this.computePipeline(plan.spatial,t.format);
           if(p){const ext=this.device.importExternalTexture({source}),layout=this.layouts[this.computeLayout(t.format)];
             const group=this.device.createBindGroup({layout,entries:[{binding:0,resource:{buffer:this.uniform('spatial',PACK.spatial(plan.spatial))}},{binding:1,resource:ext},{binding:2,resource:this.sampler},{binding:3,resource:t.view}]});
             passes.push({pipeline:p,group,dispatch:[Math.ceil(w/32),Math.ceil(h/32)]});src=t;trace?.push('spatialCompute');}}
-        if(!src){input=this.importFrame(source,w,h,passes,trace);if(!input)return false;src=input;}
+        if(!src){input=this.importFrame(source,w,h,passes,trace,inputName);if(!input)return false;src=input;}
         if(plan.spatial&&src===input){const t=this.target('spatial',w,h,plan.quality),{pipeline,generic}=this.spatialPipeline(plan.spatial,t.format);if(!pipeline)return false;
           passes.push({pipeline,group:this.bind('tex',this.uniform('spatial',PACK.spatial(plan.spatial)),src.view),view:t.view});src=t;
           trace?.push(generic?'spatial':'spatial@'+R.spatialKey(R.spatialProfile(plan.spatial,'highp')));}
+        // Temporal as in WebGL2 (audit 10.2.4): quarter-size raw frames, scene cut, motion field, then the blend with the
+        // history (ping-pong, rgba16float). The previous raw frame is the other input texture: no copy.
+        if(temporal){const qw=Math.max(1,Math.ceil(w/4)),qh=Math.max(1,Math.ceil(h/4)),index=(this.historyIndex||0)^1;
+          const p=TEMPORAL.slice(0,4).map(([n,k,f])=>this.ready(n,k,f));if(p.some(x=>!x))return false;
+          const low=this.target('low'+index,qw,qh),prevLow=this.target('low'+(index^1),qw,qh),history=this.target('history'+(index^1),w,h,true);
+          const prevRaw=this.target(this.inputIndex?'input':'input1',w,h),valid=R.historyValid(this.previous,time,w,h),cut=this.target('cut',1,1);
+          const motion=this.target('motion',Math.max(1,Math.ceil(w/16)),Math.max(1,Math.ceil(h/16))),out=this.target('history'+index,w,h,true);
+          passes.push({pipeline:p[0],group:this.bind('tex',this.uniform('downsample',PACK.downsample(null,qw,qh)),input.view),view:low.view});
+          passes.push({pipeline:p[1],group:this.bindMulti(null,[low.view,prevLow.view]),view:cut.view});
+          passes.push({pipeline:p[2],group:this.bindMulti(this.uniform('motion',PACK.motion({validHistory:valid},motion.w,motion.h)),[low.view,prevLow.view,cut.view,input.view,prevRaw.view]),view:motion.view});
+          passes.push({pipeline:p[3],group:this.bindMulti(this.uniform('temporal',PACK.temporal({temporal:valid?plan.temporal:0})),[src.view,history.view,motion.view]),view:out.view});
+          src=out;this.historyIndex=index;trace?.push('downsample','cut','motion','temporal');}
+        this.previous=temporal?{time,w,h}:null;
+        if(plan.antialias>0){const t=this.target('aa',w,h,plan.quality),p=this.ready('antialias','tex',t.format);if(!p)return false;
+          passes.push({pipeline:p,group:this.bind('tex',this.uniform('antialias',PACK.antialias({amount:plan.antialias})),src.view),view:t.view});src=t;trace?.push('antialias');}
         if(plan.scaler==='easu'){const t=this.target('scaled',outW,outH,plan.quality),p=this.ready('easu','tex',t.format);if(!p)return false;
           passes.push({pipeline:p,group:this.bind('tex',this.uniform('easu',PACK.easu(null,outW,outH)),src.view),view:t.view});src=t;trace?.push('easu');}
         const final=plan.final,q=this.nextQueries();
@@ -171,10 +240,11 @@
         const encoder=this.device.createCommandEncoder();
         if(outputTarget&&deferFinal){
           const old=this.targets[outputTarget];if(old)this.flushSlot(old);
-          const owner=src===input?null:Object.keys(this.targets).find(k=>this.targets[k]===src&&!k.startsWith('paced'));
+          // The history and the inputs are read again by the next frame: never handed to a slot.
+          const owner=src===input?null:Object.keys(this.targets).find(k=>this.targets[k]===src&&!k.startsWith('paced')&&!k.startsWith('history')&&!k.startsWith('input'));
           let slot;
           if(owner){slot=src;this.targets[outputTarget]=slot;if(old)this.targets[owner]=old;else delete this.targets[owner];this.usedTargets.add(outputTarget);}
-          else{slot=this.target(outputTarget,w,h,false);const p=this.ready('copy','tex','rgba8unorm');if(!p)return false;passes.push({pipeline:p,group:this.bind('tex',null,src.view),view:slot.view});trace?.push('copy');}
+          else{slot=this.target(outputTarget,w,h,src!==input);const p=this.ready('copy','tex',slot.format);if(!p)return false;passes.push({pipeline:p,group:this.bind('tex',null,src.view),view:slot.view});trace?.push('copy');}
           slot.final={...final,w:outW,h:outH};slot.pendingQuery=item;
           if(passes.length)this.encode(encoder,passes,item?.q);else if(item)item.empty=true;
           trace?.push(final.name+(final.filterId?'#'+final.filterId:'')+'@present');
@@ -183,7 +253,7 @@
           passes.push({pipeline:p,group:this.bind('tex',this.uniform('final:'+(outputTarget||''),this.finalValues(final,outW,outH)),src.view),view:t?t.view:this.canvasView()});
           this.encode(encoder,passes,item?.q);this.collect(encoder,item);trace?.push(final.name+(final.filterId?'#'+final.filterId:''));
         }
-        this.device.queue.submit([encoder.finish()]);if(item?.read)this.mapPending(item);
+        this.device.queue.submit([encoder.finish()]);this.track();if(item?.read)this.mapPending(item);
         if(segment)this.diagnostics.passes(segment,trace.join(','),final);
         // Audit C09: the frame's ticket, closed by present() or a discarded slot when deferred or paced.
         const ticket=segment?this.diagnostics.rendered(segment,!!(outputTarget&&deferFinal),!outputTarget):null;
@@ -194,6 +264,7 @@
         this.usedTargets=null;
       }
     }
+    // View of the canvas texture for this task, kept for read('canvas').
     canvasView(){this.canvasTexture=this.context.getCurrentTexture();return this.canvasTexture.createView();}
     // A slot leaving the pacer without being presented: its render() time still counts.
     flushSlot(t){const item=t.pendingQuery;t.pendingQuery=null;t.final=null;this.diagnostics.discarded(t.ticket);t.ticket=null;
@@ -219,11 +290,15 @@
         for(let y=0;y<h;y++)for(let x=0;x<w;x++)for(let c=0;c<4;c++)out[((h-1-y)*w+x)*4+c]=Math.round(Math.min(1,Math.max(0,f16(half[(y*row/2)+x*4+c])))*255);}
       else for(let y=0;y<h;y++){const a=src.subarray(y*row,y*row+w*4),o=(h-1-y)*w*4;out.set(a,o);if(bgra)for(let x=0;x<w;x++){const i=o+x*4,r=out[i];out[i]=out[i+2];out[i+2]=r;}}
       buf.unmap();buf.destroy();return out;}
+    // Drops the paced slots; with keepTargets, flushes their timings and keeps the textures.
     releasePaced(keepTargets=false){for(const [name,t] of Object.entries(this.targets))if(name.startsWith('paced')){
       if(keepTargets){this.flushSlot(t);continue;}
       t.pendingQuery=null;this.diagnostics.discarded(t.ticket);t.texture.destroy();delete this.targets[name];}}
+    // Clears the previous frame (temporal history).
     resetHistory(){this.previous=null;}
+    // New GPU budget: drops pending timings and the history.
     resetBudget(){for(const t of Object.values(this.targets))t.pendingQuery=null;this.pending=[];this.budget=this.newBudget();this.resetHistory();}
+    // Frees every texture and buffer and the device, and unconfigures the canvas.
     destroy(){for(const t of Object.values(this.targets))t.texture.destroy();this.targets={};for(const b of this.uniforms.values())b.destroy();this.uniforms.clear();
       this.querySet?.destroy();this.resolve?.destroy();this.dummy?.destroy();this.onfail=null;try{this.context.unconfigure();}catch{}this.device.destroy();}
   }

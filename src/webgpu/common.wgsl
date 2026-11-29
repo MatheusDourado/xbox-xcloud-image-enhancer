@@ -11,9 +11,11 @@
 @group(0) @binding(1) var source:SRC_TYPE;
 @group(0) @binding(2) var linearSampler:sampler;
 
+// Full-screen triangle: vertex i of one triangle covering the whole viewport.
 @vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4f{
  let xy=array<vec2f,3>(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3));return vec4f(xy[i],0,1);}
 
+// Size in texels of the bound source texture.
 fn sourceSize()->vec2i{return vec2i(textureDimensions(source));}
 // gl_FragCoord.xy of a pass whose output has outH rows.
 fn fragGL(position:vec4f,outH:f32)->vec2f{return vec2f(position.x,outH-position.y);}

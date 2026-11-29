@@ -7,10 +7,12 @@ Textures are uploaded with UNPACK_FLIP_Y, so a GL row offset +1 is an image row 
 import json
 
 def f(v):
+    """Formats v as a GLSL float literal (always with a dot or an exponent)."""
     s = '%.7g' % v
     return s if '.' in s or 'e' in s else s + '.0'
 
 def generate(path):
+    """Returns the GLSL of the nnFeatures and nnApply passes for the weights in path."""
     L = json.load(open(path))['layers']
     assert [(l['k'], l['cin'], l['cout']) for l in L] == [(3, 1, 8), (1, 8, 8), (3, 8, 1)], 'unsupported architecture'
     w1, b1, w2, b2, w3, b3 = L[0]['w'], L[0]['b'], L[1]['w'], L[1]['b'], L[2]['w'], L[2]['b']

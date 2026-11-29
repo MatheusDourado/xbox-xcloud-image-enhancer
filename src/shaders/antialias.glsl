@@ -4,7 +4,9 @@ precision highp sampler2D;
 uniform sampler2D source;
 uniform float amount;
 out vec4 fragColor;
+// Rec.709 luma of c.
 float luminance(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+// Outputs the source with high-contrast diagonal edges blended along the edge, weighted by amount.
 void main(){
  vec2 stepSize=1./vec2(textureSize(source,0)),uv=gl_FragCoord.xy*stepSize;
  vec3 center=texture(source,uv).rgb;

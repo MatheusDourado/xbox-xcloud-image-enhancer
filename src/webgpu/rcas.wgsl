@@ -21,7 +21,9 @@
 struct Params {outputSize:vec2f, rcasStrength:f32, haloMargin:f32, noiseFloor:f32, contrast:f32, saturation:f32, shadows:f32,
  deband:f32, diag:f32, lumaSharpen:f32, pad:f32};
 @group(0) @binding(0) var<uniform> u:Params;
+// FSR RCAS luma times 2: 0.5 R + G + 0.5 B.
 fn luma2(c:vec3f)->f32{return c.b*.5+c.r*.5+c.g;}
+// Outputs RCAS-sharpened color (denoised, halo-limited) at outputSize, then saturation, contrast, finishColor.
 @fragment fn fs(@builtin(position) position:vec4f)->@location(0) vec4f{
  let fc=fragGL(position,u.outputSize.y);let uv=fc/u.outputSize;let stepSize=1./vec2f(sourceSize());
  let e=sampleGL(uv).rgb;var c=e;

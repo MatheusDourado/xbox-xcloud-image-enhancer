@@ -35,7 +35,9 @@
   // Audit C02: what the last frame really ran (BxRestoration.planEffective: strengths after the compression adaptation
   // and the GPU budget, the AA path, requested values and the budget's cuts) and every reduction of the current
   // budget in order ({step, reason, revision, source}); status.adaptation is only the last reason.
-  effective:null,cuts:[]};
+  effective:null,cuts:[],
+  // Audit 10.2.4 E1: frames left untreated because two were still on the GPU (engine.busy), since the page loaded.
+  busySkipped:0};
  let activeEngine=null,activePlayer=null;
  // Physical pixels the video occupies on screen. The canvas CSS box is fixed by Better
  // xCloud (object-fit contain), so this does not depend on the canvas backing size.
@@ -45,6 +47,12 @@
   if(rect&&rect.width>0&&rect.height>0&&w&&h)return Math.round(Math.min(rect.height,rect.width*h/w)*dpr);
   return Math.round((screen?.height||0)*dpr);
  }
+ // displayHeight at most every 500 ms per player, at once for a new video size or after the canvas box changes
+ // (ResizeObserver): getBoundingClientRect can force a synchronous layout inside the frame callback after each HUD or
+ // panel write (audit 10.2.4).
+ function shownHeight(player,w,h){const now=performance.now(),c=player.bxShown;
+  if(!player.bxResize&&typeof ResizeObserver==='function'&&player.$canvas instanceof Element){player.bxResize=new ResizeObserver(()=>{player.bxShown=null;});player.bxResize.observe(player.$canvas);}
+  if(c&&c.w===w&&c.h===h&&now-c.at<500)return c.value;player.bxShown={w,h,at:now,value:displayHeight(player,w,h)};return player.bxShown.value;}
  // Settings that do not change the processed image keep the GPU adaptation.
  // streamResolution and preventDrops (play.xbox.com) apply to the next stream: no GPU adaptation reset either.
  const LIVE_KEYS=new Set(['mode','smoothing','hud','hudPosition','desynchronized','renderer','streamResolution','preventDrops']);
@@ -62,11 +70,15 @@
   // Unchanged values are ignored: the gamepad repeats a held direction ~10 times a second, even at the ends.
   update(patch){const changed=Object.keys(patch).filter(k=>settings[k]!==patch[k]);if(!changed.length)return;
    Object.assign(settings,patch);if(changed.includes('capture')||changed.includes('fluidity'))captureEpoch++;if(changed.includes('renderer'))rendererEpoch++;if(changed.some(k=>!LIVE_KEYS.has(k)))activeEngine?.resetBudget();persist(true);},
+  // Applies the values of a named preset (BxRestoration.presets) through update().
   applyPreset(name){const p=BxRestoration.presets[name];if(p)api.update({...p.values});},
+  // Name of the preset the current settings match (BxRestoration.presetOf).
   preset:()=>BxRestoration.presetOf(settings),
   // Better xCloud keeps stream.*, server.* and userAgent.* as global prefs; video.* per stream/game.
   nativePref(k){try{if(/^(stream|server|userAgent)\./.test(k))return typeof getGlobalPref==='function'?getGlobalPref(k):undefined;return typeof getStreamPref==='function'?getStreamPref(k):undefined;}catch{return undefined;}},
+  // True while a frame was treated in the last 2.5 s.
   get active(){return !!status.lastFrame&&Date.now()-status.lastFrame<2500;},
+  // Whether direct capture can run here (MediaStreamTrackProcessor and VideoFrame exist).
   directSupported:()=>typeof MediaStreamTrackProcessor==='function'&&typeof VideoFrame==='function',
   // The measurement (diagnostics) belongs to the player and is shared by its two renderers, so a renderer
   // change during a recording only starts a new segment (config.renderer); the metadata names the renderer
@@ -84,13 +96,14 @@
     betterXcloud:nativePrefs(),capture:{...status.capture},smoothing:status.smoothing??null,initial});
    const id=engine.diagnostics.startedAt;measureRefresh().then(hz=>{if(engine.diagnostics.startedAt===id)engine.diagnostics.annotate({refreshMeasuredHz:hz});});
    return true;},
+  // True while the active engine's diagnostics are recording.
   get measuring(){return !!activeEngine?.diagnostics.active;},
   // Stops the recording and saves the JSON. A recording without any treated frame (no segments) is not
   // saved: the report comes back with saved false, so the panel can say why there is no file.
   async exportMeasurement(){const engine=activeEngine,player=activePlayer;if(!engine)return null;player?.bxEngine?.poll();player?.bxGpu?.engine?.poll();engine.diagnostics.stop();
    const report=engine.diagnostics.report();report.final=await BxRestoration.captureVideoStats(player?.$video,peer());report.net=status.net;
    report.status={fpsTreated:status.fpsTreated,fpsShown:status.fpsShown,capture:status.capture,fluidity:status.fluidity??null,adaptive:status.adaptive,smoothing:status.smoothing??null,pacing:status.pacing??null,origin:status.origin??null,gpuP95:status.gpuP95,gpuEstimate:status.gpuEstimate,measurement:status.measurement,neural:status.neural,
-    adaptation:status.adaptation,cuts:status.cuts,effective:status.effective,display:status.display??null,panelHz:status.panelHz,resolution:status.resolution,renderer:{...status.renderer},stream:status.stream,warnings:status.warnings.map(w=>w.text)};
+    adaptation:status.adaptation,cuts:status.cuts,effective:status.effective,busySkipped:status.busySkipped,display:status.display??null,panelHz:status.panelHz,resolution:status.resolution,renderer:{...status.renderer},stream:status.stream,warnings:status.warnings.map(w=>w.text)};
    const saved=report.segments.length>0;if(saved)BxRestoration.downloadReport(report);
    report.saved=saved;return report;},
   // Clipboard: the Android app's bridge first (its WebView may deny navigator.clipboard).
@@ -107,20 +120,26 @@
  };
  // Better xCloud settings that shape the stream, for the configuration summary and the measurement.
  function nativePrefs(){const native={};for(const k of ['stream.video.resolution','stream.video.codecProfile','stream.video.maxBitrate','stream.video.preventResolutionDrops','server.region','server.bypassRestriction','userAgent.profile','video.player.type','video.processing','video.processing.mode','video.processing.sharpness','video.maxFps','video.player.powerPreference'])native[k]=api.nativePref(k)??null;return native;}
+ // Calls the Android app bridge method name (window.BxAndroid); null outside the app or on error.
  function androidCall(name){try{const v=window.BxAndroid?.[name]?.();return v===undefined?null:v;}catch{return null;}}
  // Display refresh rate from 30 animation frames (median interval); null when the page is hidden.
  function measureRefresh(){return new Promise(resolve=>{const times=[],timer=window.setTimeout(()=>resolve(null),2000);
+  // rAF callback: collects 31 timestamps, then resolves the median-interval refresh rate in Hz.
   const step=t=>{times.push(t);if(times.length<31){window.requestAnimationFrame(step);return;}
    const d=times.slice(1).map((v,i)=>v-times[i]).sort((a,b)=>a-b),m=d[d.length>>1];window.clearTimeout(timer);resolve(m>0?Math.round(10000/m)/10:null);};
   window.requestAnimationFrame(step);});}
  // Applies smoothing at once; the storage write is grouped (deferred=true) while a control is being moved.
  let saveTimer=0;
+ // Writes the normalized settings to localStorage now.
  function save(){saveTimer=0;try{localStorage.setItem(key,JSON.stringify(BxRestoration.normalize(settings)));}catch{}}
+ // Saves the settings (after 400 ms when deferred) and reapplies smoothing at once.
  function persist(deferred){window.clearTimeout(saveTimer);if(deferred)saveTimer=window.setTimeout(save,400);else save();smoothingTick();}
  // Follow the connection independently of the renderer and whether the menu is open.
  const peer=()=>typeof STATES==='undefined'?null:STATES.currentStream?.peerConnection;
  let smoothingPeer=null,smoothingTimer=null;
+ // Restores the browser's own buffering on the last peer connection and forgets it.
  function releaseSmoothing(){try{BxRestoration.applySmoothing(smoothingPeer,0);}catch{}smoothingPeer=null;}
+ // Applies the smoothing buffer target to the current peer connection; result in status.smoothing.
  function smoothingTick(){
   const current=peer();if(current!==smoothingPeer){releaseSmoothing();smoothingPeer=current;}
   try{status.smoothing=BxRestoration.applySmoothing(current,settings.smoothing);}
@@ -129,6 +148,7 @@
  // Stream telemetry for the panel, the HUD and the compression-adaptive treatment: one getStats per
  // second, only while one of them needs it.
  let telemetryBusy=false,lastRtp=null,telemetryPeer=null,telemetryIdentity=null,bppSamples=[];
+ // One getStats round: status.net, compression adaptation, measurement timeline, then warnings.
  async function pollTelemetry(){
   const pc=peer();
   // A new session starts from scratch: no deltas or QP level carried over from the previous game.
@@ -181,6 +201,7 @@
   status.adaptive={source:'bitrate',qp:null,qpMean:null,qpEstimate:qp,bitsPerPixel:p80,level,scales:BxRestoration.compressionScales(level)};
  }
  const MAX_BITRATE=15360000;
+ // Rebuilds status.warnings from native prefs, telemetry and budget cuts; also reads panelHz and gpuBusy.
  function updateWarnings(){
   const w=[],pref=api.nativePref,net=status.net,dec=v=>v.toFixed(1).replace('.',globalThis.BxI18n?.decimal??',');
   if(pref('video.player.type')!==undefined&&pref('video.player.type')!=='webgl2')w.push({level:'error',key:'renderer',text:t('Renderizador não é WebGL2: o tratamento está desligado.')});
@@ -213,6 +234,7 @@
   status.warnings=w;
  }
  function tick(){if(activePlayer?.bxTiming)summarize(activePlayer,performance.now());smoothingTick();pollTelemetry();}
+ // Starts the 1 s timer (summaries, smoothing, telemetry) if not running, and runs one tick now.
  function startSmoothing(){if(smoothingTimer===null)smoothingTimer=window.setInterval(tick,1000);tick();}
  window.addEventListener('pagehide',()=>{window.clearInterval(smoothingTimer);smoothingTimer=null;releaseSmoothing();});
  window.addEventListener('pageshow',startSmoothing);
@@ -220,6 +242,7 @@
  // Frame timing per player: capture time on the server (RTP), arrival (WebRTC receive time) and
  // display time, plus the optional pacer ("Fluidez") that shows processed frames on a steady clock.
  const trim=(list,now)=>{while(list.length>1&&now-list[0][0]>2000)list.shift();};
+ // Appends [now, value] to a timing list and drops entries older than 2 s.
  const keep=(list,value,now)=>{list.push([now,value]);trim(list,now);};
  // While the page is hidden nothing is shown (no rAF/rVFC): an interval spanning that time measures the
  // app switch, not the stream, and stays out of the graph and the measurement.
@@ -230,7 +253,9 @@
  // next one would span the hidden time.
  // segment: the measurement segment of the frame shown (audit C09), not the one of the last render.
  function shownAt(t,now,engine,segment=null){if(document.hidden){t.lastShown=null;return;}if(t.lastShown==null||t.lastShown<=hiddenAt)t.display.length=0;keep(t.display,now,now);if(t.lastShown!=null&&t.lastShown>hiddenAt){status.intervals.push(now-t.lastShown);status.intervalsTotal++;if(status.intervals.length>240)status.intervals.shift();engine?.diagnostics.interval('display',now-t.lastShown,segment);}t.lastShown=now;}
+ // Frame interval statistics of the values of a [time, value] list.
  const statsOf=list=>BxRestoration.frameStats(list.map(e=>e[1]));
+ // Creates player.bxTiming and the rVFC callback that records presented, server and arrival times.
  function startTiming(player){
   if(player.bxTiming)return;
   const t=player.bxTiming={server:[],arrival:[],display:[],presentedLog:[],clock:BxRestoration.createRtpClock(),pendingRtp:null,metaId:null,raf:null,pacer:null,shown:null,vfAt:null,vfExpected:null,vfPresentation:null,vfReceive:null};
@@ -268,6 +293,7 @@
  }
  // Switching between video and direct capture changes the clocks: start the origin windows over.
  function clearOrigin(player){const t=player.bxTiming;if(!t)return;t.server.length=0;t.arrival.length=0;t.presentedLog.length=0;t.originAt=t.lastServer=t.lastArrival=null;t.presented=undefined;}
+ // Stops the pacer loop, counts its unshown frames as dropped and releases (or keeps) the paced slots.
  function stopPacer(player,keepTargets=false){
   const t=player.bxTiming;if(!t?.pacer)return;
   if(t.raf!==null)cancelAnimationFrame(t.raf);
@@ -275,10 +301,13 @@
   if(dropped>0)player.bxRender?.diagnostics.dropped(dropped);
   t.raf=null;t.pacer=null;t.shown=null;player.bxRender?.releasePaced(keepTargets);
  }
+ // Stops the pacer and the rVFC callback and removes player.bxTiming.
  function stopTiming(player){const t=player.bxTiming;if(!t)return;stopPacer(player);if(t.metaId!==null)player.$video?.cancelVideoFrameCallback?.(t.metaId);player.bxTiming=null;}
+ // Pacer for this Fluidez mode (auto resolves to its current mode); a new one restarts the rAF loop.
  function ensurePacer(player,mode){
   const t=player.bxTiming;if(mode==='auto')mode=(t.auto??=BxRestoration.createAutoFluidity()).mode;if(t.pacer?.mode===mode)return t.pacer;
   stopPacer(player,true);t.pacer=BxRestoration.createPacer(mode);t.pacerDropped=0;player.bxDiagnostics?.event('fluidity',{mode});
+  // rAF loop: presents the slot the pacer releases now and records the wait and treated intervals.
   const tick=()=>{
    if(!t.pacer||player.isStopped){t.raf=null;return;}
    t.raf=requestAnimationFrame(tick);
@@ -304,15 +333,20 @@
  // WebGPU engine when one is created and, only while that list names a GPU, by one requestAdapter (no device).
  const adapterKey=a=>({vendor:a?.vendor??null,architecture:a?.architecture??null});
  let probing=false;
+ // Probes the WebGPU adapter once for the auto renderer, only while AUTO_WEBGPU names a GPU.
  function probeAdapter(){if(probing||status.renderer.probe||!BxRestoration.AUTO_WEBGPU.length||!globalThis.BxWebGPU?.supported())return;probing=true;
   BxWebGPU.probe({powerPreference:powerPreference()}).then(info=>{status.renderer.probe=adapterKey(info);},()=>{status.renderer.probe=adapterKey(null);});}
+ // Better xCloud's video.player.powerPreference as a WebGPU powerPreference (high-performance by default).
  function powerPreference(){let power;try{power=typeof getStreamPref==='function'?getStreamPref('video.player.powerPreference'):undefined;}catch{}return power==='low-power'?'low-power':'high-performance';}
+ // Whether the renderer setting asks for WebGPU (auto: BxRestoration.autoRenderer of the probed adapter).
  function wantsWebGPU(){return settings.renderer==='webgpu'||settings.renderer==='auto'&&BxRestoration.autoRenderer(status.renderer.probe)==='webgpu';}
  // Better xCloud still draws or reads the WebGL2 canvas when WebGPU is off: only the GL context matters then.
  function renderable(player){return player.bxRender!==player.bxEngine||!!player.gl&&!player.gl.isContextLost();}
+ // Switches the player to engine (canvas visibility, active engine) and restarts the cadence comparison.
  function setRenderer(player,engine){
   if(player.bxRender===engine)return;
-  stopPacer(player);player.bxRender=engine;if(activePlayer===player)activeEngine=engine;
+  // The history of the engine taking over predates the frames the other one drew (audit 10.2.4).
+  stopPacer(player);engine.resetHistory?.();player.bxRender=engine;if(activePlayer===player)activeEngine=engine;
   const gpu=engine!==player.bxEngine,g=player.bxGpu;player.bxDiagnostics?.event('renderer',{to:gpu?'webgpu':'webgl2'});
   if(g)g.canvas.style.visibility=gpu?'visible':'hidden';
   player.$canvas.style.opacity=gpu?'0':'';
@@ -325,12 +359,15 @@
   if(g.css!==css){g.css=css;g.canvas.style.cssText=css;g.canvas.style.opacity='';g.canvas.style.pointerEvents='none';g.canvas.style.visibility=player.bxRender===g.engine?'visible':'hidden';}
   if(g.classes!==classes){g.classes=classes;g.canvas.className=classes;}
   if(g.canvas.width!==c.width)g.canvas.width=c.width;if(g.canvas.height!==c.height)g.canvas.height=c.height;}
+ // Destroys the player's WebGPU engine and canvas and returns drawing to WebGL2.
  function stopGpu(player){const g=player.bxGpu;if(!g)return;
   if(player.bxRender===g.engine&&g.engine)setRenderer(player,player.bxEngine);
   player.bxGpu=null;try{g.engine?.destroy();}catch{}g.canvas.remove();
   if(status.renderer.state!=='fallback'){status.renderer.state='webgl2';status.renderer.reason='';}}
+ // Marks WebGPU failed for this player (retried after a renderer change) and falls back to WebGL2.
  function gpuFailed(player,reason){player.bxGpuFailed=true;console.warn('[Bx Restoration] WebGPU → WebGL2:',reason);player.bxDiagnostics?.event('renderer-failed',{reason});stopGpu(player);
   Object.assign(status.renderer,{state:'fallback',active:'webgl2',reason:t('WebGPU falhou, usando WebGL2: {0}',reason)});}
+ // Creates the WebGPU canvas under the WebGL2 one and the engine asynchronously (state starting until ready).
  function startGpu(player){
   const g=player.bxGpu={state:'starting',canvas:document.createElement('canvas'),engine:null,css:null,classes:null};
   Object.assign(status.renderer,{state:'starting',reason:t('Preparando o WebGPU (compilação dos shaders)')});
@@ -350,9 +387,11 @@
   if(!player.bxGpu&&!player.bxGpuFailed){if(globalThis.BxWebGPU?.supported())startGpu(player);else{player.bxGpuFailed=true;Object.assign(status.renderer,{state:'fallback',reason:t('WebGPU indisponível neste navegador: usando WebGL2')});}}
   const g=player.bxGpu,ready=g?.state==='ready'&&!g.engine.failed,ok=ready&&g.engine.supports(renderSettings,w,h,w,h);
   setRenderer(player,ok?g.engine:player.bxEngine);
-  if(ready)status.renderer.reason=ok?'':t('Temporal e Reconstrução neural só rodam no WebGL2: usando WebGL2');
+  // Not drawable yet: neural restoration (WebGL2 only), or the temporal pipelines still compiling.
+  if(ready)status.renderer.reason=ok?'':renderSettings.mode==='filtered'&&renderSettings.neural>0?t('Reconstrução neural só roda no WebGL2: usando WebGL2'):t('Preparando o WebGPU (compilação dos shaders)');
  }
  const proto=WebGL2Player.prototype,setup=proto.setupShaders,frame=proto.updateFrame,destroy=proto.destroy;
+ // Restores Better xCloud's GL state and draws the frame with its original updateFrame (untreated).
  function fallback(player){const gl=player.gl;if(gl&&!gl.isContextLost()){gl.bindVertexArray(null);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,player.bxOriginalTexture);gl.useProgram(player.program);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,player.$canvas.width,player.$canvas.height);player.updateCanvas();frame.call(player);}}
  proto.setupShaders=async function(){
   await setup.call(this);if(this.isStopped||!this.gl)return;
@@ -367,8 +406,11 @@
   finally{this.gl.bindVertexArray(null);this.gl.activeTexture(this.gl.TEXTURE0);this.gl.bindTexture(this.gl.TEXTURE_2D,this.bxOriginalTexture);this.gl.useProgram(this.program);}
   this.bxLastFrame=null;this.bxLastSettings='';this.bxTimes=[];startTiming(this);
   if(!this.bxListeners){
+   // Drops temporal history and the cadence reference (seek, pause, emptied).
    const reset=()=>{this.bxEngine?.resetHistory();this.bxGpu?.engine?.resetHistory();this.bxLastFrame=null;this.bxReferenceFps=null;this.bxTimes=[];this.bxCadenceMark=performance.now();};
+   // WebGL context lost: keeps it restorable and reports the error until it is restored.
    const lost=e=>{e.preventDefault();reset();status.mode='error';status.error=t('Contexto GPU perdido; aguardando restauração');};
+   // WebGL context restored: rebuilds both engines through setupShaders.
    const restored=()=>{stopPacer(this);stopGpu(this);this.bxEngine?.destroy();this.bxEngine=this.bxRender=null;this.setupShaders().catch(e=>{status.error=String(e.message);});};
    this.bxListeners={reset,lost,restored};
    for(const name of ['seeking','pause','emptied'])this.$video.addEventListener(name,reset);
@@ -387,12 +429,13 @@
   }
   return s;
  }
+ // Settings, output size and renderer for one frame; resizes the canvas and restarts cadence on new conditions.
  function frameSettings(player,w,h){
   const renderSettings=nativeSettings({...settings});
   // Compression-adaptive strengths (QP level from the telemetry; neutral until it is known).
   if(settings.adaptive&&settings.mode==='filtered'&&status.adaptive){const k=status.adaptive.scales;
    renderSettings.cleanup=Math.min(1,settings.cleanup*k.cleanup);renderSettings.deband=Math.min(1,settings.deband*k.deband);renderSettings.detail=Math.min(1,settings.detail*k.detail);}
-  const shown=displayHeight(player,w,h);renderSettings.output=BxRestoration.resolveOutput(settings.output,shown,h);
+  const shown=shownHeight(player,w,h);renderSettings.output=BxRestoration.resolveOutput(settings.output,shown,h);
   chooseRenderer(player,renderSettings,w,h);
   const size=player.bxRender.outputSize(w,h,renderSettings),ow=size.width,oh=size.height;
   if(player.bxMode!==settings.mode){player.bxTimes=[];player.bxCadenceMark=performance.now();player.bxMode=settings.mode;}
@@ -415,6 +458,7 @@
   while(times.length&&times[0]<cutoff)times.shift();
   for(const list of [timing.display,timing.arrival,timing.presentedLog])while(list.length&&list[0][0]<cutoff)list.shift();
   const submitted=timing.display;
+  // Frames per second from count timestamps since start; null with under 2 frames.
   const rate=(count,start)=>count>1&&now>start?(count-1)*1000/(now-start):null;
   status.fps=status.fpsTreated=rate(times.length,times[0]);
   status.fpsShown=rate(submitted.length,submitted[0]?.[0])??(status.fpsTreated!==null?0:null);
@@ -458,6 +502,10 @@
    player.bxCadenceMark=now;
   }
  }
+ // True when the engine still has MAX_IN_FLIGHT frames on the GPU: the frame is counted and left untreated, so
+ // the GPU queue (and the latency) cannot grow; the shown cadence falls and the budget adapts (audit 10.2.4 E1).
+ function gpuBusy(player,engine){if(!engine?.busy?.())return false;status.busySkipped++;player.bxDiagnostics?.busy(1);return true;}
+ // Treatment error: WebGPU falls back to WebGL2; a WebGL2 error stops the treatment, frames shown untreated.
  function fail(player,error){
   // A WebGPU failure only hands the frames back to WebGL2.
   if(player.bxRender&&player.bxRender!==player.bxEngine){gpuFailed(player,String(error?.message||error));return;}
@@ -489,6 +537,7 @@
   // The video path has another time base and clock: no temporal history across the switch (audit C13).
   player.bxEngine?.resetHistory();player.bxGpu?.engine?.resetHistory();
  }
+ // Treats one direct-capture VideoFrame into a paced slot, after origin timing and the FPS limit.
  function renderDirect(player,frame){
   const d=player.bxDirect,tm=player.bxTiming;
   if(!d||!player.bxEngine||player.isStopped||!player.gl||player.gl.isContextLost())return;
@@ -506,6 +555,7 @@
   if(fps<=0)return;
   if(fps<60){const interval=1000/fps;
    if(d.nextAt==null||ms-d.nextAt>interval)d.nextAt=ms+interval;else if(ms<d.nextAt-2)return;else d.nextAt+=interval;}
+  if(gpuBusy(player,player.bxRender))return;
   try{
    const {renderSettings,shown,ow,oh}=frameSettings(player,w,h),timing=player.bxTiming||(startTiming(player),player.bxTiming);
    // VideoFrame timestamps follow the capture cadence on a monotonic clock (in Chromium, time since
@@ -560,6 +610,8 @@
   const presented=this.bxTiming?.presented,id=Number.isFinite(presented)?presented+'/':'';
   const token=count>0?`${id}${count}:${w}:${h}`:`${id}${time}:${w}:${h}`;
   const newFrame=this.bxLastFrame!==token;
+  // Checked before frameSettings: a skipped frame must not resize (and so clear) the canvas it leaves untouched.
+  if(newFrame&&gpuBusy(this,this.bxRender))return;
   const {renderSettings,shown,ow,oh}=frameSettings(this,w,h);
   const engine=this.bxRender,controls=JSON.stringify(renderSettings)+api.diagnostic+':'+engine.budget.revision+':'+engine.renderer;
   if(this.bxLastFrame===token&&this.bxLastSettings===controls){engine.poll();return;}
@@ -594,7 +646,7 @@
   finally{if(this.gl&&!this.gl.isContextLost())this.gl.useProgram(this.program);}
  };
  proto.destroy=function(){
-  stopDirect(this,'');stopTiming(this);
+  stopDirect(this,'');stopTiming(this);this.bxResize?.disconnect();this.bxResize=null;
   if(activePlayer===this)activePlayer=null;if(activeEngine===this.bxEngine||activeEngine===this.bxRender)activeEngine=null;stopGpu(this);this.bxEngine?.destroy();this.bxEngine=this.bxRender=null;
   if(this.bxListeners){const {reset,lost,restored}=this.bxListeners;for(const name of ['seeking','pause','emptied'])this.$video.removeEventListener(name,reset);this.$canvas.removeEventListener('webglcontextlost',lost);this.$canvas.removeEventListener('webglcontextrestored',restored);this.bxListeners=null;}
   status.mode='waiting';status.lastFrame=0;status.neural='off';api.diagnostic=false;destroy.call(this);

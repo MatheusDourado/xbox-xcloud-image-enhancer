@@ -1,0 +1,8 @@
+[
+ {"kind":"sharpness","at":2,"overrides":{"mode":"original","sharpness":0,"output":"native"},"ow":1920,"oh":1080},
+ {"kind":"sharpness","at":2,"overrides":{}},
+ {"kind":"sharpness","at":2,"overrides":{"sharpening":"rcas","sharpness":5}},
+ {"kind":"sharpness","at":2,"overrides":{"scaler":"sgsr"}},
+ {"kind":"sharpness","at":4,"overrides":{"cleanup":0.5,"deband":0.3,"detail":0.2,"sharpness":3}},
+ {"kind":"sharpness","at":4,"overrides":{"temporal":0.5,"antialias":0.5}}
+]

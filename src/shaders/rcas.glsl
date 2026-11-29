@@ -29,6 +29,7 @@ uniform bool diagnostic,lumaSharpen;
 out vec4 fragColor;
 /* FINISH_COLOR */
 float luma2(vec3 c){return c.b*.5+c.r*.5+c.g;}
+// Outputs RCAS-sharpened color (denoised, halo-limited), then saturation, contrast and finishColor.
 void main(){
  vec2 uv=gl_FragCoord.xy/outputSize,stepSize=1./vec2(textureSize(data,0));
  vec3 e=texture(data,uv).rgb,c=e;

@@ -6,6 +6,7 @@
  if (globalThis.BxI18n) return;
  const SUPPORTED = ['pt', 'en', 'es'];
  let cached = null;
+ // Resolves the UI language code ('pt' | 'en' | 'es'); cached once the page language is known.
  function lang() {
   if (cached) return cached;
   const loc = globalThis.location, root = globalThis.document?.documentElement;
@@ -17,15 +18,18 @@
   if (path || root?.lang || (globalThis.document && globalThis.document.readyState !== 'loading')) cached = result;
   return result;
  }
+ // Translates a pt-BR key into the current language and fills {0}..{9} placeholders with args.
  function t(text, ...args) {
   const l = lang(), out = l === 'pt' ? text : globalThis.BxI18nStrings?.[text]?.[l] ?? text;
   return args.length ? out.replace(/\{(\d)\}/g, (m, i) => args[i] ?? m) : out;
  }
  globalThis.BxI18n = {
   t,
+  // Current UI language code.
   get lang() { return lang(); },
   // Number separators: English uses 1,234.5; Portuguese and Spanish 1.234,5.
   get decimal() { return lang() === 'en' ? '.' : ','; },
+  // Thousands separator for the current language.
   get thousands() { return lang() === 'en' ? ',' : '.'; },
  };
 })();

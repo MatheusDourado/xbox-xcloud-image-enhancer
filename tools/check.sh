@@ -9,7 +9,9 @@ cd "$(dirname "$0")/.."
 level="${1:-rapido}"
 case "$level" in rapido|completo) ;; *) echo "uso: tools/check.sh [rapido|completo]" >&2; exit 64 ;; esac
 
+# Exits with hint $2 when command $1 is missing.
 need() { command -v "$1" >/dev/null 2>&1 || { echo "check.sh: falta '$1'. $2" >&2; exit 1; }; }
+# Prints a step heading.
 step() { echo "== $*"; }
 
 # build.py needs Python 3.10+; macOS ships 3.9, so fall back to uv.

@@ -358,6 +358,8 @@ test('engine pre-warms the default spatial variant and never compiles per frame'
  const name=e.spatialVariant(spatialUniforms);assert.match(name,/^spatial@mediump\./);
  for(let i=0;i<50;i++){e.frames++;assert.equal(e.spatialVariant({...spatialUniforms,deband:.5+i/100}),name);}assert.equal(gl.calls.programs,3);
  const other={...spatialUniforms,debandTaps:2};assert.equal(e.spatialVariant(other),'spatial','generic shader while the new variant compiles');assert.equal(e.spatialVariant(other),'spatial');assert.equal(gl.calls.programs,4);
+ // Audit 10.2.4: without KHR_parallel_shader_compile the link status (a blocking read) waits 8 frames, not 1.
+ for(let i=1;i<8;i++){e.frames++;assert.equal(e.spatialVariant(other),'spatial','frame '+i+': still the generic shader');}
  e.frames++;assert.match(e.spatialVariant(other),/^spatial@mediump\.0\.1\.2\./);assert.equal(gl.calls.programs,4);
  assert.equal(new a.Engine(fakeGl(23),shaders).spatialVariant(spatialUniforms).split('.')[0],'spatial@highp');
  assert.equal(new a.Engine(fakeGl(10),shaders,{spatialVariants:false}).spatialVariant(spatialUniforms),'spatial');});
@@ -394,14 +396,16 @@ test('renderer setting defaults to auto and accepts only auto, webgl2 and webgpu
  for(const p of Object.values(a.presets))assert.equal('renderer' in p.values,false,'presets keep the chosen renderer');});
 test('auto keeps WebGL2 on every GPU until one meets both Spec 4 acceptance criteria',()=>{const a=api();
  assert.equal(a.AUTO_WEBGPU.length,0);for(const ad of [null,undefined,{vendor:'qualcomm',architecture:'adreno-8xx'},{vendor:'intel',architecture:'gen-12lp'}])assert.equal(a.autoRenderer(ad),'webgl2');});
-test('frame plan: budget-filtered strengths, scaler, last pass and the WebGL2-only passes',()=>{const a=api(),b=a.createBudget(),s=a.normalize({deband:.6,chroma:.75,output:'1280'});
+test('frame plan: budget-filtered strengths, scaler, last pass and the WebGL2-only pass (neural)',()=>{const a=api(),b=a.createBudget(),s=a.normalize({deband:.6,chroma:.75,output:'1280'});
  let p=a.framePlan(s,b,1920,1080,2276,1280,false);assert.equal(p.scaler,'easu');assert.equal(p.final.name,'casFiltered');assert.equal(p.final.key,'data');assert.equal(p.spatial.deband,.6);assert.equal(p.spatial.quantize,true);assert.equal(p.gl,false);assert.ok(a.rendererSupports(p));
  p=a.framePlan({...s,scaler:'sgsr'},b,1920,1080,2276,1280,false);assert.equal(p.scaler,'sgsr');assert.equal(p.final.name,'sgsr');assert.equal(p.final.key,'source');
  p=a.framePlan({...s,scaler:'sgsr'},b,1920,1080,1920,1080,false);assert.equal(p.scaler,null,'no SGSR at native output');assert.equal(p.final.name,'casFiltered');
  p=a.framePlan(a.normalize({...s,processingMode:'quality'}),b,1920,1080,1920,1080,true);assert.equal(p.spatial.quantize,false,'float targets do not dither in the spatial pass');
  p=a.framePlan(a.normalize({...s,mode:'cas'}),b,1920,1080,2276,1280,true);assert.equal(p.spatial,null);assert.equal(p.scaler,null);assert.equal(p.final.name,'cas');
  p=a.framePlan(a.normalize({...s,sharpening:'rcas'}),b,1920,1080,1920,1080,true);assert.equal(p.final.name,'rcas');assert.ok(a.rendererSupports(p),'RCAS is ported');
- for(const extra of [{temporal:.5},{neural:1}]){p=a.framePlan(a.normalize({...s,...extra}),b,1920,1080,1920,1080,true);assert.equal(p.gl,true);assert.equal(a.rendererSupports(p),false);}
+ // Audit 10.2.4: temporal runs on both renderers; neural restoration is the only WebGL2-only pass.
+ p=a.framePlan(a.normalize({...s,temporal:.5}),b,1920,1080,1920,1080,true);assert.equal(p.gl,false);assert.equal(a.rendererSupports(p),true);
+ p=a.framePlan(a.normalize({...s,neural:1}),b,1920,1080,1920,1080,true);assert.equal(p.gl,true);assert.equal(a.rendererSupports(p),false);
  p=a.framePlan(a.normalize({...s,neural:1}),b,1920,1080,1920,1080,false);assert.equal(p.neural,0,'neural needs float targets');
  p=a.framePlan(a.normalize({...s,temporal:.5,antialias:.5}),b,1920,1080,1920,1080,true);assert.equal(p.spatial.antialias,0);assert.equal(p.antialias,.5,'AA after temporal');
  const cut=a.createBudget();cut.configure(s,1080);cut.debandScale=.5;cut.debandTaps=2;cut.enhanceAllowed=false;
@@ -415,7 +419,7 @@ test('a shared measurement survives a renderer switch: segments carry webgl2 or 
  const r=d.report();assert.equal(JSON.stringify(r.segments.map(x=>[x.config.renderer,x.frames])),'[["webgpu",3],["webgl2",1]]');assert.equal(r.metadata.api,'webgpu');});
 // Audit R1: the 'auto' probe reads {vendor, architecture} of the adapter without creating a device.
 // (vm objects are from another realm: compared as JSON.)
-function gpuApi(nav){const g={navigator:nav},context={globalThis:g,navigator:nav};for(const f of ['src/restoration-engine.js','src/webgpu-engine.js'])vm.runInNewContext(fs.readFileSync(f,'utf8'),context);return g.BxWebGPU;}
+function gpuApi(nav){const g={navigator:nav},context={globalThis:g,navigator:nav,performance};for(const f of ['src/restoration-engine.js','src/webgpu-engine.js'])vm.runInNewContext(fs.readFileSync(f,'utf8'),context);return g.BxWebGPU;}
 test('the WebGPU probe gives the adapter info or null, and is only offered where WebGPU exists',async()=>{
  const calls=[];const gpu=gpuApi({gpu:{requestAdapter:async o=>{calls.push(o);return {info:{vendor:'qualcomm',architecture:'adreno-8xx',description:''}};}}});
  const info='{"vendor":"qualcomm","architecture":"adreno-8xx","description":""}';assert.equal(gpu.supported(),true);assert.equal(JSON.stringify(await gpu.probe({powerPreference:'low-power'})),info);assert.equal(JSON.stringify(calls),'[{"powerPreference":"low-power"}]');
@@ -456,13 +460,13 @@ test('engine records the passes of each frame, the variant compilation, allocati
  const a=api(),gl=renderGl(),d=a.createDiagnostics(),e=new a.Engine(gl,shaderSet,{diagnostics:d}),video={videoWidth:64,videoHeight:36},base=a.normalize({});
  assert.ok(e.render(video,64,36,base,0));assert.equal(e.trace,null,'no trace outside a measurement');assert.equal(d.report().segments.length,0);
  d.start();assert.ok(e.render(video,64,36,base,.033));assert.ok(e.render(video,64,36,base,.066));
- const custom={...base,cleanup:.5};assert.ok(e.render(video,64,36,custom,.1));assert.ok(e.render(video,64,36,custom,.133));assert.ok(e.render(video,64,36,custom,.166));
+ const custom={...base,cleanup:.5};for(let i=0;i<10;i++)assert.ok(e.render(video,64,36,custom,.1+i/30));
  e.budget.configure({...custom,temporal:1},36);e.budget.degrade();d.stop();
  const r=d.report(),[x,y]=r.segments;assert.equal(r.segments.length,2);
  assert.deepEqual(JSON.parse(JSON.stringify(x.passes)),[{sequence:'upload,spatial@highp.0.1.4.1.0.0.1.1,casFiltered#1',frames:2}]);assert.deepEqual(JSON.parse(JSON.stringify(x.final)),{name:'casFiltered',filterId:1});
- assert.deepEqual(JSON.parse(JSON.stringify(y.passes)),[{sequence:'upload,spatial@highp.1.1.4.1.0.0.1.1,casFiltered#1',frames:2},{sequence:'upload,spatial,casFiltered#1',frames:1}],'the generic shader drew while the variant compiled');
+ assert.deepEqual(JSON.parse(JSON.stringify(y.passes)),[{sequence:'upload,spatial,casFiltered#1',frames:8},{sequence:'upload,spatial@highp.1.1.4.1.0.0.1.1,casFiltered#1',frames:2}],'the generic shader drew while the variant compiled (8 frames without KHR_parallel_shader_compile)');
  const types=r.events.map(v=>v.type);assert.ok(types.includes('compile')&&types.includes('degrade'),types.join(','));
- const compile=r.events.find(v=>v.type==='compile');assert.equal(compile.name,'spatial@highp.1.1.4.1.0.0.1.1');assert.equal(compile.wait,false);assert.equal(compile.frames,1);assert.ok(compile.ms>=0);
+ const compile=r.events.find(v=>v.type==='compile');assert.equal(compile.name,'spatial@highp.1.1.4.1.0.0.1.1');assert.equal(compile.wait,false);assert.equal(compile.frames,8);assert.ok(compile.ms>=0);
  const degrade=r.events.find(v=>v.type==='degrade');assert.match(degrade.reason,/Temporal/);assert.equal(degrade.revision,1);
  assert.ok(!r.events.some(v=>v.type==='target'),'targets allocated before the measurement are not events');
  d.start();assert.ok(e.render(video,128,72,{...custom,output:'72'},.2));const t=d.report().events.find(v=>v.type==='target');assert.ok(t&&t.name==='scaled'&&t.w===128&&t.h===72&&t.bytes===128*72*4&&t.realloc===false,JSON.stringify(t));
@@ -533,3 +537,72 @@ test('Fluidez Auto: Máxima after 2 s of irregular server cadence, back to Equil
  assert.equal(at(1,15000),'balanced','steady for 10 s');
  assert.equal(at(null,16000),'balanced');assert.equal(at(5,16100),'balanced');assert.equal(at(NaN,17000),'balanced');assert.equal(at(5,18200),'balanced','no reading restarts the timer');
 });
+// Audit 10.2.4 E1: frames sent to the GPU and not finished yet. A fence per render(), read without blocking;
+// with two still on the GPU the engine reports busy, so the adapter does not queue a third.
+function fenceGl(){const base=renderGl(),fences=[],deleted=[];let lost=false;return {fences,deleted,lose(){lost=true;},gl:new Proxy(base,{get(t,k){
+ if(k==='fenceSync')return ()=>{const f={signaled:false};fences.push(f);return f;};if(k==='getSyncParameter')return f=>f.signaled?'SIGNALED':'UNSIGNALED';
+ if(k==='deleteSync')return f=>deleted.push(f);if(k==='isContextLost')return ()=>lost;return t[k];}})};}
+test('engine counts frames in flight with fences and reports busy at two',()=>{
+ const a=api(),f=fenceGl(),e=new a.Engine(f.gl,shaderSet),video={videoWidth:64,videoHeight:36},s=a.normalize({});e.fenceTiming=false;
+ assert.equal(a.MAX_IN_FLIGHT,2);assert.equal(e.busy(),false);
+ assert.ok(e.render(video,64,36,s,0));assert.equal(e.inFlight,1);assert.equal(e.busy(),false,'one frame on the GPU is normal');
+ assert.ok(e.render(video,64,36,s,.033));assert.equal(e.inFlight,2);assert.equal(e.busy(),true,'two still on the GPU: busy');
+ f.fences[0].signaled=true;assert.equal(e.busy(),false);assert.equal(e.inFlight,1);assert.equal(f.deleted.length,1,'a finished fence is deleted');
+ for(const x of f.fences)x.signaled=true;assert.ok(e.render(video,64,36,s,.066));assert.equal(e.inFlight,1,'render() prunes finished fences too');
+ assert.ok(e.render(video,64,36,s,.1));assert.equal(e.busy(),true);e.destroy();assert.equal(e.inFlight,0);assert.equal(f.deleted.length,f.fences.length,'destroy deletes pending fences');
+ const g=fenceGl(),e2=new a.Engine(g.gl,shaderSet);e2.fenceTiming=false;e2.render(video,64,36,s,0);e2.render(video,64,36,s,.033);assert.equal(e2.busy(),true);
+ g.lose();assert.equal(e2.busy(),false,'a lost context never stays busy');assert.equal(e2.inFlight,0);});
+test('WebGPU engine counts submitted frames until the queue reports them done',async()=>{
+ const G=gpuApi({}).GpuEngine,resolvers=[],fake=Object.assign(Object.create(G.prototype),{flights:[],failed:null,device:{queue:{onSubmittedWorkDone:()=>new Promise((res,rej)=>resolvers.push({res,rej}))}}});
+ const busy=()=>G.prototype.busy.call(fake),track=()=>G.prototype.track.call(fake);
+ assert.equal(busy(),false);track();assert.equal(busy(),false);track();assert.equal(fake.inFlight,2);assert.equal(busy(),true);
+ resolvers[0].res();await null;await null;assert.equal(fake.inFlight,1);assert.equal(busy(),false);
+ resolvers[1].rej(new Error('lost'));await null;await null;assert.equal(fake.inFlight,0,'a rejected wait (device lost) also leaves the count');
+ track();track();fake.failed='x';assert.equal(busy(),false,'a failed renderer is never busy');});
+test('frames left untreated by a busy GPU are counted in the segment of the measurement',()=>{
+ const a=api(),d=a.createDiagnostics(),b=a.createBudget(),s=a.normalize({});d.busy(3);
+ d.start();d.frame(a.segmentConfig(s,b,64,36,64,36,0,false,true,'webgl2'),0);d.busy(2);d.busy(0);d.busy(1);d.stop();
+ assert.equal(d.report().segments[0].gpuBusySkipped,3);});
+// Audit 10.2.4 E4: the temporal path reads the previous raw frame from the other of two upload textures, not from a
+// full-size copy made every frame.
+test('temporal frames reuse the previous upload instead of copying it',()=>{
+ const a=api(),uploads=[],base=renderGl();let bound=null,id=0;
+ const gl=new Proxy(base,{get(t,k){if(k==='createTexture')return ()=>({id:++id});if(k==='bindTexture')return (_,tex)=>{bound=tex;};
+  if(k==='texImage2D')return (...args)=>{if(args.length===6)uploads.push(bound);};return t[k];}});
+ const d=a.createDiagnostics(),e=new a.Engine(gl,{...shaderSet,downsample:shaderSet.copy},{diagnostics:d}),video={videoWidth:64,videoHeight:36},s=a.normalize({temporal:.5,deband:.6});
+ const draws=[],draw=e.draw.bind(e);e.draw=(name,target,w,h,textures={},u)=>{draws.push({name,textures});return draw(name,target,w,h,textures,u);};
+ d.start();for(let i=0;i<3;i++)assert.ok(e.render(video,64,36,s,i/30));d.stop();
+ const seq=d.report().segments.flatMap(x=>x.passes.map(p=>p.sequence));
+ assert.ok(seq.length&&seq.every(q=>/downsample,cut,motion,temporal/.test(q)&&!/copy/.test(q)),JSON.stringify(seq));
+ assert.equal(uploads.length,3);assert.notEqual(uploads[0],uploads[1]);assert.equal(uploads[0],uploads[2],'two upload textures alternate');
+ const motion=draws.filter(x=>x.name==='motion');assert.equal(motion[1].textures.fullSource,uploads[1]);assert.equal(motion[1].textures.fullPrevious,uploads[0],'the previous raw frame is the other upload');
+ assert.equal(Object.keys(e.targets).some(k=>k.startsWith('raw')),false,'no raw copies are allocated');
+ const plain=a.normalize({deband:.6});uploads.length=0;e.render(video,64,36,plain,.2);e.render(video,64,36,plain,.233);assert.equal(uploads[0],uploads[1],'without temporal one upload texture is enough');});
+// Audit 10.2.4: temporal and the separate AA run on WebGPU too; only neural restoration hands frames to WebGL2.
+test('only neural restoration is WebGL2-only in the frame plan',()=>{const a=api(),b=a.createBudget(),plan=s=>a.framePlan(a.normalize(s),b,1920,1080,2560,1440,true);
+ assert.equal(a.rendererSupports(plan({temporal:.5,antialias:.5})),true);assert.equal(plan({temporal:.5,antialias:.5}).antialiasPath,'separate');
+ assert.equal(a.rendererSupports(plan({neural:1})),false);assert.equal(a.rendererSupports(plan({})),true);});
+// Audit 10.2.4: the WebGPU budget names the step of each reduction in the measurement, like WebGL2.
+test('WebGPU degrade events carry the step',()=>{const G=gpuApi({}).GpuEngine,events=[];
+ const b=G.prototype.newBudget.call({diagnostics:{event:(type,data)=>events.push([type,data])}});b.configure({temporal:1,deband:1},1080);b.degrade();
+ assert.equal(events.length,1);assert.equal(events[0][0],'degrade');assert.equal(events[0][1].step,'temporal');});
+// Audit 10.2.4: the last pass sets filterId from the cached uniform location, not a lookup per frame.
+test('drawFinal looks up the filterId location once per program',()=>{const a=api(),base=renderGl(),looked=[];
+ const gl=new Proxy(base,{get(t,k){if(k==='getUniformLocation')return (_,name)=>{looked.push(name);return {name};};return t[k];}});
+ const e=new a.Engine(gl,shaderSet),video={videoWidth:64,videoHeight:36},s=a.normalize({});
+ for(let i=0;i<5;i++)assert.ok(e.render(video,64,36,s,i/30));assert.equal(looked.filter(n=>n==='filterId').length,1);});
+// Final review: the per-frame fence is flushed (a fence that never reaches the GPU never signals), and a fence or
+// a queue wait that never settles stops counting after 250 ms, so busy() cannot freeze the picture.
+function clockedApi(clock){const context={globalThis:{},performance:{now:()=>clock.t}};vm.runInNewContext(fs.readFileSync('src/restoration-engine.js','utf8'),context);return context.globalThis.BxRestoration;}
+test('the in-flight fence is flushed and stops counting after 250 ms',()=>{
+ const clock={t:1000},a=clockedApi(clock),f=fenceGl(),calls=[],gl=new Proxy(f.gl,{get(t,k){if(k==='flush')return ()=>calls.push('flush');if(k==='fenceSync')return (...x)=>{calls.push('fence');return t.fenceSync(...x);};return t[k];}});
+ const e=new a.Engine(gl,shaderSet),video={videoWidth:64,videoHeight:36},s=a.normalize({});e.fenceTiming=false;
+ e.render(video,64,36,s,0);assert.deepEqual(calls.slice(-2),['fence','flush'],'flushed right after the fence');
+ clock.t+=16;e.render(video,64,36,s,.033);assert.equal(e.busy(),true);
+ clock.t+=200;assert.equal(e.busy(),true,'still within 250 ms');clock.t+=60;assert.equal(e.busy(),false,'a fence stuck past 250 ms no longer counts');
+ assert.equal(f.deleted.length,2,'both stale fences are deleted');});
+test('WebGPU in-flight frames stop counting after 250 ms without a queue answer',async()=>{
+ const G=gpuApi({}).GpuEngine,clock={t:0},fake=Object.assign(Object.create(G.prototype),{flights:[],failed:null,now:()=>clock.t,device:{queue:{onSubmittedWorkDone:()=>new Promise(()=>{})}}});
+ const busy=()=>G.prototype.busy.call(fake),track=()=>G.prototype.track.call(fake);
+ track();clock.t=10;track();assert.equal(busy(),true);clock.t=240;assert.equal(busy(),true);clock.t=261;assert.equal(busy(),false,'stuck waits expire');
+ fake.flights=[];assert.equal(busy(),false);});

@@ -17,6 +17,7 @@ vec3 finishColor(vec3 c){
  if(diagnostic)c=mix(c,vec3(1,0,.75),.65);
  return clamp(c,0.,1.);
 }
+// Outputs the source with saturation and contrast, then finishColor (shadows, dither, diagnostic tint).
 void main(){vec3 c=texture(source,gl_FragCoord.xy/outputSize).rgb;
  float l=dot(c,vec3(.2126,.7152,.0722));
  c=mix(vec3(l),c,saturation);c=(c-.5)*contrast+.5;

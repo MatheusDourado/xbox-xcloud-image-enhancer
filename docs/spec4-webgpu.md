@@ -12,7 +12,7 @@ Registro da Spec 4 na branch `claude/specs-autonomas`, em 2026-11-07. Primeira p
 - Renderizador `src/webgpu-engine.js`, com a mesma interface do `Engine` (`render`, `present`, `outputSize`, `budget`, `diagnostics`). As decisões de cada quadro vêm de `BxRestoration.framePlan`, compartilhado pelos dois renderizadores.
 - Importação do quadro com `importExternalTexture`. Uma variante por compute shader funde a conversão YUV→RGB na `spatial`, lendo blocos 32×32 para a memória de workgroup; ela fica desligada.
 - Opção **Renderizador** no painel (Auto, WebGL2, WebGPU, marcada EXP). O WebGPU desenha num canvas próprio, sob o do Better xCloud, que fica transparente.
-- Fallback para o WebGL2 sem recarregar: em falha de criação, erro de validação, device perdido ou quadro que só o WebGL2 desenha (temporal, reconstrução neural).
+- Fallback para o WebGL2 sem recarregar: em falha de criação, erro de validação, device perdido ou quadro que só o WebGL2 desenha (reconstrução neural; o temporal também até a auditoria 10.2.4).
 - `timestamp-query` alimenta o orçamento de GPU.
 - **Auto continua WebGL2 em todos os aparelhos** (`AUTO_WEBGPU` vazio).
 
@@ -54,7 +54,7 @@ Com o segundo critério em aberto, o **Auto fica em WebGL2**. O WebGPU fica disp
 | 1 | Detectar WebGPU no WebView do Poco e no Chrome do Vostro | **feito** (Spec 1, conferido aqui) |
 | 2 | Camada comum de renderizador | **feito**: `BxRestoration.framePlan` decide o quadro, os dois motores só desenham |
 | 3 | Importar o quadro sem cópia | **feito**: `importExternalTexture`, seguido de cópia para RGBA8 (ou do bloco em compute) |
-| 4 | Portar shaders para WGSL | **feito** para o caminho espacial; temporal e neural ficam no WebGL2 |
+| 4 | Portar shaders para WGSL | **feito** para o caminho espacial; temporal e AA separado portados na auditoria 10.2.4 (`downsample`, `cut`, `motion`, `temporal`, `antialias`.wgsl); a neural fica no WebGL2 |
 | 5 | Fundir etapas com compute shader | **feito e desligado**: mais caro que cópia + fragmento no Poco (sessão e rajada) e no Vostro em 1280p |
 | 6 | Opção no painel (Automático, WebGL2, WebGPU) | **feito**, Auto em WebGL2 |
 | 7 | Custo nos dois renderizadores | **feito** no Poco (sessão e rajada) e no Vostro (rajada) |
@@ -246,5 +246,5 @@ Primeira parte (no Vostro, Chrome 157): Node 65 de 65, `regressions-v7` 62, `mot
 - Explicar os +1,8 ms/quadro do WebGPU em sessão no Poco: `shader-f16`, custo da composição do segundo canvas e SGSR lendo direto da importação.
 - Repetir a rajada v9 em WebGPU, que deu 8,59 ms numa rodada e 4,08 ms na outra.
 - Compute: medir de novo depois do `shader-f16`; hoje está desligado.
-- Temporal e reconstrução neural continuam só no WebGL2. Com eles ligados, o quadro volta para o WebGL2.
+- A reconstrução neural continua só no WebGL2: com ela ligada, o quadro volta para o WebGL2. O temporal e o AA separado rodam no WebGPU desde a auditoria 10.2.4 (`docs/auditoria/2026-11-28-release-10.2.4.md`); enquanto os pipelines deles compilam, o WebGL2 desenha. Custo no Adreno não medido.
 - O Matheus deve conferir se o croma do WebGL2 no Adreno (3–4 níveis de média nas bordas, contra a conversão do WebGPU e do Vostro) é visível. Se for, é um argumento a favor do WebGPU no Poco independente do custo.

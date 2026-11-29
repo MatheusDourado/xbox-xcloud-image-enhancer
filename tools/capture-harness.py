@@ -39,6 +39,11 @@ probe=r'''
  check(direct.rendered/direct.produced>viaVideo.rendered/viaVideo.produced+.15,`More frames than the video path (${direct.rendered}/${direct.produced} vs ${viaVideo.rendered}/${viaVideo.produced})`);
  check(api.status.fluidity&&api.status.pacing&&api.status.origin.missed===null,'Pacer runs on capture timestamps; video-element skips no longer apply');
  check(player.gl.getError()===player.gl.NO_ERROR,'VideoFrame upload renders without GL errors');
+ // Audit 10.2.4 E1: with two frames still on the GPU a direct frame is counted and left untreated; the capture and
+ // its origin timing go on (the watchdog sees frames arriving), and treatment resumes when the GPU catches up.
+ {const engine=player.bxRender,busy=engine.busy,f0=engine.frames,s0=api.status.busySkipped,o0=player.bxDirect.frames;engine.busy=()=>true;await wait(600);
+  const skipped=api.status.busySkipped-s0,rendered=engine.frames-f0,read=player.bxDirect?.frames-o0;engine.busy=busy;await wait(300);
+  check(skipped>10&&rendered===0&&read>=skipped&&player.bxDirect&&engine.frames>f0,`A busy GPU leaves direct frames untreated without stopping the capture (${skipped} skipped, ${rendered} rendered, ${read} read)`);}
  // Without VideoFrame metadata, direct-capture arrival is the delivery to the script: not graded as network.
  check(api.status.origin.arrivalNetwork||api.ui.snapshot().gArr==='none',`Delivery time is not graded as network arrival (arrivalNetwork ${api.status.origin.arrivalNetwork})`);
  // Leaving the app mid-measurement: the hidden time is not recorded as a frame interval.

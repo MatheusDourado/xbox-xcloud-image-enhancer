@@ -36,9 +36,13 @@
 struct Params {outputSize:vec2f, sharp:f32, threshold:f32, brightness:f32, contrast:f32, saturation:f32, shadows:f32,
  deband:f32, diag:f32, pad0:f32, pad1:f32};
 @group(0) @binding(0) var<uniform> u:Params;
+// Rec.709 luma of source texel p (GL frame), in place of upstream SGSR's green-channel gather.
 fn L(p:vec2i)->f32{return dot(fetchGL(p).rgb,vec3f(.2126,.7152,.0722));}
+// Polynomial Lanczos-2 approximation for a squared distance x (SGSR fastLanczos2).
 fn fastLanczos2(x:f32)->f32{var wA=x-4.;let wB=x*wA-wA;wA*=wA;return wB*wA;}
+// Lanczos weight of one luma tap at (dx,dy), reduced by its deviation; returns (weight, weight*luma).
 fn weightY(dx:f32,dy:f32,c:f32,dev:f32)->vec2f{let x=(dx*dx+dy*dy)*.55+clamp(abs(c)*dev,0.,1.);let w=fastLanczos2(x);return vec2f(w,w*c);}
+// Outputs SGSR 1 upscaled color: luma edge sharpening when the vote passes threshold, then the finishing.
 @fragment fn fs(@builtin(position) position:vec4f)->@location(0) vec4f{
  let fc=fragGL(position,u.outputSize.y);let size=vec2f(sourceSize());let uv=fc/u.outputSize;
  var color=sampleGL(uv).rgb;let cy=dot(color,vec3f(.2126,.7152,.0722));

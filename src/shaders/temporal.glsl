@@ -4,6 +4,7 @@ precision highp sampler2D;
 uniform sampler2D source, history, motion;
 uniform float temporal;
 out vec4 fragColor;
+// Outputs the source blended with the motion-compensated history, clamped to the 3x3 neighborhood.
 void main(){
  vec2 size=vec2(textureSize(source,0)),uv=gl_FragCoord.xy/size;
  vec3 c=texture(source,uv).rgb,lo=c,hi=c;

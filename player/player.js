@@ -2,13 +2,17 @@
  const video=document.querySelector('#video'),canvas=document.querySelector('#canvas'),status=document.querySelector('#status');
  const settings=BxRestoration.normalize(),gl=canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:false});
  let engine,url,diagnostic=false,callback=null,lastFrameTime=null,lastRevision=-1,sourceConditions='',drawCount=0,start=0,cadence=[],cadenceMark=0,referenceFps=null;
+ // Forgets the cadence window and reference FPS; called when source conditions or playback position change.
  function invalidateCadence(){referenceFps=null;cadence=[];cadenceMark=performance.now();}
  try{if(!gl)throw new Error('WebGL2 indisponível');engine=new BxRestoration.Engine(gl,BxShaders);}catch(e){status.textContent=e.message;return;}
  const inputs=[];
  for(const [key,label,min,max]of [['neural','Reconstrução neural',0,100],['antialias','Antialiasing',0,100],['cleanup','Compressão',0,100],['deband','Degradês',0,100],['chroma','Cor nas bordas',0,100],['detail','Detalhe',0,100],['temporal','Temporal',0,100],['contrast','Contraste',80,120],['saturation','Saturação',0,130],['shadows','Sombras',0,100]]){
   const row=document.createElement('label'),text=document.createElement('span'),input=document.createElement('input');input.type='range';input.min=min;input.max=max;
+  // Shows the setting's current value (percent) on this slider and its label.
   const sync=()=>{input.value=Math.round(settings[key]*100);text.textContent=label+' '+input.value+'%';};inputs.push(sync);sync();input.oninput=()=>{settings[key]=Number(input.value)/100;engine.resetBudget();sync();draw(true);};row.append(text,input);document.querySelector('#controls').append(row);
  }
+ // Renders the current video frame (unchanged frames skipped unless force) and updates the status text;
+ // also samples 2 s display cadence: reference FPS outside 'filtered', GPU budget input without a GPU timer.
  function draw(force=false){if(video.readyState<2)return;
   const current={...settings,output:BxRestoration.resolveOutput(settings.output,Math.round(Math.min(canvas.getBoundingClientRect().height||Infinity,(canvas.getBoundingClientRect().width||0)*video.videoHeight/video.videoWidth)*(devicePixelRatio||1))||Math.round(screen.height*(devicePixelRatio||1)),video.videoHeight)};
   const size=engine.outputSize(video.videoWidth,video.videoHeight,current),w=size.width,h=size.height;
@@ -23,6 +27,7 @@
    status.textContent=`${settings.mode} • ${video.videoWidth}×${video.videoHeight} → ${w}×${h}\n${engine.ext?'GPU total p95: '+(engine.budget.p95?.toFixed(2)||'—')+' ms':'Sem medição GPU; somente cadência'}\n${engine.budget.reason}`;
   }catch(e){status.textContent='Erro: '+e.message;video.pause();}
  }
+ // Per-frame driver: draws, then re-arms itself via requestVideoFrameCallback (requestAnimationFrame fallback).
  function loop(){draw();callback=video.requestVideoFrameCallback?video.requestVideoFrameCallback(loop):requestAnimationFrame(loop);}
  video.addEventListener('loadeddata',()=>{engine.resetHistory();lastFrameTime=null;draw(true);if(callback===null)loop();});
  for(const event of ['seeking','pause','emptied'])video.addEventListener(event,()=>{engine.resetHistory();lastFrameTime=null;invalidateCadence();});

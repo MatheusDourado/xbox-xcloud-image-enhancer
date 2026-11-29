@@ -5,6 +5,9 @@ probe=r'''
  const checks=[];function check(ok,label){if(!ok)throw new Error(label);checks.push(label);}
  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=96;document.body.append(canvas);
  const gl=canvas.getContext('webgl2',{preserveDrawingBuffer:true,antialias:false});
+ // This suite drives updateFrame several times within one task, where a fence never signals (production: one call
+ // per frame callback). The in-flight limit has its own tests (tests/engine.test.cjs, capture-harness, webgpu-equivalence).
+ BxRestoration.Engine.prototype.busy=()=>false;
  const engine=new BxRestoration.Engine(gl,BxShaders);
  const input=document.createElement('canvas');input.width=128;input.height=96;const ctx=input.getContext('2d');
  const pixels=()=>{const b=new Uint8Array(canvas.width*canvas.height*4);gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,b);return b;};
@@ -300,7 +303,8 @@ probe=r'''
   const autoPlayer=new WebGL2Player(autoInput);await autoPlayer.setupShaders();BxImageFilter.settings.output='auto';BxImageFilter.settings.gpuBudget=0;
   autoPlayer.$canvas.style.cssText='width:'+Math.round(400/devicePixelRatio)+'px;height:'+Math.round(400/devicePixelRatio)+'px;object-fit:contain';autoPlayer.updateFrame();
   check(autoPlayer.$canvas.height===224&&autoPlayer.$canvas.width===398,'Auto output renders at the displayed video height (contain box)');
-  autoPlayer.$canvas.style.cssText='width:'+Math.round(96/devicePixelRatio)+'px;height:'+Math.round(54/devicePixelRatio)+'px';autoInput.currentTime+=.016;autoPlayer.updateFrame();
+  // The on-screen size is re-read after the canvas box changes (ResizeObserver, audit 10.2.4): one animation frame later.
+  autoPlayer.$canvas.style.cssText='width:'+Math.round(96/devicePixelRatio)+'px;height:'+Math.round(54/devicePixelRatio)+'px';await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)));autoInput.currentTime+=.016;autoPlayer.updateFrame();
   check(autoPlayer.$canvas.height===108,'Auto output stays native when the video is shown smaller than the source');autoPlayer.destroy();}
  const forcedPlayer=new WebGL2Player(adapterInput);adapterInput.width=192;adapterInput.height=108;await forcedPlayer.setupShaders();
  BxImageFilter.settings.output='2160';BxImageFilter.settings.gpuBudget=0;forcedPlayer.updateFrame();
