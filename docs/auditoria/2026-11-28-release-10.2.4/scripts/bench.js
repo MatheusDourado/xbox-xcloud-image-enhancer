@@ -19,7 +19,8 @@ function startStress(n){stressN=n;if(!n)return;if(!stressGl){stressGl=sc.getCont
  const x=stressGl;const loop=()=>{if(!stressN)return;x.viewport(0,0,sc.width,sc.height);x.useProgram(stressProgram);x.uniform1f(x.getUniformLocation(stressProgram,'n'),stressN);x.drawArrays(x.TRIANGLES,0,3);x.flush();stressRaf=requestAnimationFrame(loop);};
  stressRaf=requestAnimationFrame(loop);}
 function stopStress(){stressN=0;cancelAnimationFrame(stressRaf);}
-async function ready(clip='reference'){
+// clip: ?clip= of the page (output/videos/<clip>.mp4), default reference (untagged colorimetry); tagged709 for BT.709 VUI.
+async function ready(clip=new URLSearchParams(location.search).get('clip')||'reference'){
  video.src=`/output/videos/${clip}.mp4`;await video.play();await new Promise(r=>video.requestVideoFrameCallback(r));
  e=new BxRestoration.Engine(gl,BxShaders);try{g=await BxWebGPU.create(gpc,{});}catch(err){g=null;B.gpuError=String(err?.message||err);}
  return {ua:navigator.userAgent,gl:gl.getParameter((gl.getExtension('WEBGL_debug_renderer_info')||{}).UNMASKED_RENDERER_WEBGL||gl.RENDERER),timer:!!e.ext,fence:e.fenceTiming,
@@ -59,4 +60,18 @@ async function session({renderer='gl',path='video',seconds=6,overrides={},ow=256
  engine.releasePaced();
  return {renderer,path,fluid,stress,limit,overrides,output:[ow,oh],seconds,frames,fps:+(frames/seconds).toFixed(2),refused,busySkipped,videoSkipped,decoded:q.totalVideoFrames-q0.totalVideoFrames,
   interval:stat(intervals),cpu:stat(cpu),latency:stat(latency),maxInFlight,gpu:{method:seg.map(x=>x.gpu.method).find(Boolean)||null,...stat(gpuMs)},passes};}
-window.B={ready,session,stat,get e(){return e;},get g(){return g;}};
+// Mean absolute luma Laplacian of an RGBA image (w x h): the edge energy, higher = sharper.
+function laplacian(p,w,h){let sum=0,n=0;const y=i=>.2126*p[i]+.7152*p[i+1]+.0722*p[i+2];
+ for(let r=1;r<h-1;r++)for(let c=1;c<w-1;c++){const i=(r*w+c)*4;sum+=Math.abs(4*y(i)-y(i-4)-y(i+4)-y(i-w*4)-y(i+w*4));n++;}return +(sum/n).toFixed(4);}
+// Pixel difference of two RGBA images (alpha skipped), in levels of 0-255.
+function diff(a,b){let max=0,sum=0,over1=0,n=0;for(let i=0;i<a.length;i++){if((i&3)===3)continue;const d=Math.abs(a[i]-b[i]);n++;sum+=d;if(d>max)max=d;if(d>1)over1++;}return {max,mean:+(sum/n).toFixed(4),over1Pct:+(over1*100/n).toFixed(3)};}
+// Sharpness of the final image of both renderers on the same decoded frame (paused at `at` s): Laplacian energy of
+// each and their pixel difference. Same input conversion on this machine, so a gap here would be the shaders'.
+async function sharpness({at=2,overrides={},ow=2560,oh=1440}={}){if(!g)return {error:'no WebGPU'};
+ video.pause();video.currentTime=at;await new Promise(r=>video.addEventListener('seeked',r,{once:true}));await sleep(300);
+ const s={...BxRestoration.defaults,mode:'filtered',gpuBudget:0,output:String(oh),...overrides};
+ e.render(video,ow,oh,s,1,false,'pacedS');const t=e.targets.pacedS,a=new Uint8Array(t.w*t.h*4);gl.bindFramebuffer(gl.FRAMEBUFFER,t.fbo);gl.readPixels(0,0,t.w,t.h,gl.RGBA,gl.UNSIGNED_BYTE,a);gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+ let ok=false;for(let i=0;i<50&&!ok;i++){ok=g.render(video,ow,oh,s,1,false,'pacedS');if(!ok)await sleep(50);}const b=ok?await g.read('pacedS'):null;
+ e.releasePaced();g.releasePaced();await video.play();
+ return {kind:'sharpness',overrides,output:[t.w,t.h],gl:laplacian(a,t.w,t.h),gpu:b?laplacian(b,t.w,t.h):null,diff:b?diff(a,b):null};}
+window.B={ready,session,sharpness,stat,get e(){return e;},get g(){return g;}};

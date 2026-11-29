@@ -1,0 +1,8 @@
+[
+ {"renderer":"gl","path":"direct","fluid":true,"seconds":6,"limit":true,"stress":300},
+ {"renderer":"gpu","path":"direct","fluid":true,"seconds":6,"limit":true,"stress":300},
+ {"renderer":"gl","path":"video","seconds":6,"limit":true,"stress":300},
+ {"renderer":"gpu","path":"video","seconds":6,"limit":true,"stress":300},
+ {"renderer":"gl","path":"direct","fluid":true,"seconds":6,"limit":true,"stress":450},
+ {"renderer":"gpu","path":"direct","fluid":true,"seconds":6,"limit":true,"stress":450}
+]

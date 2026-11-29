@@ -15,6 +15,10 @@ Na raiz de `docs/` fica só o que vale para a versão atual. O resto está organ
 - [medicoes/poco-nfs-2026-11-09](medicoes/poco-nfs-2026-11-09/README.md): sessão real no Poco F7 ([conclusões](medicoes/poco-nfs-2026-11-09/CONCLUSOES.md), [scripts](medicoes/poco-nfs-2026-11-09/scripts)). É a base da configuração recomendada do README.
 - `medicoes/spec1` a `spec4`: resultados JSON citados pelos docs das specs.
 
+## Auditorias
+
+- [auditoria/2026-11-28-release-10.2.4.md](auditoria/2026-11-28-release-10.2.4.md): release v10.2.4 (assets publicados, filtros, ritmo, paridade WebGL2/WebGPU, fila de GPU), com a bancada em [scripts](auditoria/2026-11-28-release-10.2.4/scripts).
+
 ## Pesquisa
 
 - [pesquisa/2026-11-20-nativo](pesquisa/2026-11-20-nativo/RELATORIO.md): próximo passo de qualidade de imagem (origem 1440p, restauração única, limites do WebView, caminho nativo/híbrido, hardware do Poco F7).

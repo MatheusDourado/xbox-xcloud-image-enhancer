@@ -5,6 +5,7 @@ Usage (from the repo root):
     <bundle-url> <cases.json> [out.json]
 bundle-url: /output/restoration.bundle.js (this tree's build) or /before/restoration.bundle.js, served from
 BEFORE_DIR/output (a build of another commit, e.g. `git archive v10.2.4 | tar -x -C DIR` then tools/build.py there).
+BENCH_CLIP: output/videos/<clip>.mp4 (default reference; tagged709 = the same clip with BT.709 VUI tags, see the report).
 Raw results go to output/eval/ (ignored); the report keeps the numbers.
 """
 from functools import partial
@@ -44,11 +45,15 @@ def main():
                                           '--ignore-gpu-blocklist'])
         page = browser.new_page(viewport={'width': 1280, 'height': 800})
         page.on('console', lambda m: print('console:', m.text, file=sys.stderr) if m.type in ('error', 'warning') else None)
-        page.goto(f'http://127.0.0.1:{server.server_port}/{Path(__file__).resolve().parent.relative_to(ROOT)}/bench.html?bundle={bundle}')
+        page.goto(f'http://127.0.0.1:{server.server_port}/{Path(__file__).resolve().parent.relative_to(ROOT)}/bench.html?bundle={bundle}&clip={os.environ.get("BENCH_CLIP", "reference")}')
         page.wait_for_function('() => !!window.B')
         out['env'] = page.evaluate('B.ready()')
         for case in cases:
-            row = page.evaluate('cfg => B.session(cfg)', case)
+            row = page.evaluate('cfg => cfg.kind === "sharpness" ? B.sharpness(cfg) : B.session(cfg)', case)
+            if row.get('kind') == 'sharpness':
+                print(json.dumps(row), file=sys.stderr)
+                out['runs'].append(row)
+                continue
             print(json.dumps({k: row.get(k) for k in ('renderer', 'path', 'fluid', 'stress', 'limit', 'fps', 'refused', 'busySkipped',
                                                       'videoSkipped', 'interval', 'latency', 'maxInFlight', 'gpu')}), file=sys.stderr)
             out['runs'].append(row)
