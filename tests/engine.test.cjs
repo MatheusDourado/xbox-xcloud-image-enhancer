@@ -346,7 +346,7 @@ test('spatial precision is mediump only for half-precision mediump GPUs, unless 
  assert.equal(a.spatialPrecision({getShaderPrecisionFormat(){throw new Error('lost');}}),'highp');
  assert.equal(a.spatialPrecision(fakeGl(10),'highp'),'highp');assert.equal(a.spatialPrecision(fakeGl(23),'mediump'),'mediump');});
 test('spatial profile keys on enabled filters and flags, not on strengths',()=>{const a=api(),key=u=>a.spatialKey(a.spatialProfile(u,'mediump'));
- assert.equal(key(spatialUniforms),'mediump.0.1.4.1.0.0.1.1');
+ assert.equal(key(spatialUniforms),'mediump.0.1.4.1.0.0.1.1.0');
  assert.equal(key({...spatialUniforms,deband:.78,chroma:.4}),key(spatialUniforms),'compression adaptation must not recompile');
  assert.notEqual(key({...spatialUniforms,debandTaps:2}),key(spatialUniforms),'adaptation step to 2 taps is a new variant');
  assert.equal(a.spatialProfile({...spatialUniforms,deband:0}).taps,0);assert.equal(a.spatialProfile({...spatialUniforms,debandTaps:2.5}).taps,3);
@@ -431,17 +431,17 @@ test('the WebGPU probe gives the adapter info or null, and is only offered where
 test('measurement counts the pass sequences of a segment, names its last pass and keeps the new series',()=>{
  const d=api().createDiagnostics();d.passes(null,'x');d.event('compile',{ms:1});d.start();
  const a=d.frame({r:'webgl2'},0);d.passes(a,'upload,spatial,casFiltered#1',{name:'casFiltered',filterId:1});
- for(let i=0;i<3;i++){d.frame({r:'webgl2'},10+i);d.passes(a,'upload,spatial@highp.0.1.4.1.0.0.1.1,casFiltered#1',{name:'casFiltered',filterId:1});}
- const b=d.frame({r:'webgpu'},100);d.passes(b,'import,spatial@highp.0.1.4.1.0.0.1.1,sgsr',{name:'sgsr'});d.passes({},'bogus');
+ for(let i=0;i<3;i++){d.frame({r:'webgl2'},10+i);d.passes(a,'upload,spatial@highp.0.1.4.1.0.0.1.1.0,casFiltered#1',{name:'casFiltered',filterId:1});}
+ const b=d.frame({r:'webgpu'},100);d.passes(b,'import,spatial@highp.0.1.4.1.0.0.1.1.0,sgsr',{name:'sgsr'});d.passes({},'bogus');
  d.interval('cpu',2.5);d.interval('cpu',-1);d.interval('late',-3.2);d.interval('late',16.7);d.interval('late',0);d.interval('pipeline',48);d.interval('pipeline',NaN);d.interval('slack',5);
  d.stop();const r=d.report(),[x,y]=r.segments;
- assert.deepEqual(JSON.parse(JSON.stringify(x.passes)),[{sequence:'upload,spatial@highp.0.1.4.1.0.0.1.1,casFiltered#1',frames:3},{sequence:'upload,spatial,casFiltered#1',frames:1}],'the generic shader counts apart, inside the same segment');
+ assert.deepEqual(JSON.parse(JSON.stringify(x.passes)),[{sequence:'upload,spatial@highp.0.1.4.1.0.0.1.1.0,casFiltered#1',frames:3},{sequence:'upload,spatial,casFiltered#1',frames:1}],'the generic shader counts apart, inside the same segment');
  assert.deepEqual(JSON.parse(JSON.stringify(x.final)),{name:'casFiltered',filterId:1});assert.deepEqual(JSON.parse(JSON.stringify(y.final)),{name:'sgsr',filterId:null});assert.equal(y.passes.length,1);
  assert.equal(y.cpu.count,1);assert.equal(y.cpu.p50,2.5);assert.equal(y.cpu.hitches,null);assert.equal(y.late.count,3);assert.equal(y.late.p50,0);assert.equal(y.late.maxMs,16.7,'a frame one vsync late is the upper tail');assert.deepEqual([...y.late.samplesMs],[-3.2,16.7,0],'ending before the expected display (negative) is kept');assert.equal(y.pipeline.count,1);assert.equal(y.pipeline.p95,48);
  assert.equal(x.cpu.count,0);assert.equal(x.late.p50,null);assert.equal(y.slack,undefined,'schema 3 has no slack series');assert.equal(r.events.length,0);assert.equal(r.eventsTruncated,false);assert.equal(r.sampleLimit.events,500);
 });
 test('measurement events are dated from the start, rounded and capped at 500 with a truncation mark',()=>{
- const d=api().createDiagnostics();d.start();d.event('compile',{name:'spatial@highp.1.1.4.1.0.0.1.1',ms:12.3456,wait:false,frames:1,none:undefined,bad:NaN});
+ const d=api().createDiagnostics();d.start();d.event('compile',{name:'spatial@highp.1.1.4.1.0.0.1.1.0',ms:12.3456,wait:false,frames:1,none:undefined,bad:NaN});
  d.event('target',{name:'spatial',w:1920,h:1080,bytes:8294400,realloc:true});d.event('degrade',{reason:'Temporal desligado para preservar fluidez',revision:1});
  d.event('renderer',{to:'webgpu'});d.event('fluidity',{mode:'balanced'});d.event('capture',{active:false,reason:'x'});d.event('resize',{from:[1920,1080],to:[2276,1280]});
  let r=d.report();assert.equal(r.events.length,7);const e=r.events[0];assert.equal(e.type,'compile');assert.equal(e.ms,12.35);assert.equal(e.wait,false);assert.equal(e.frames,1);assert.equal(e.none,null);assert.equal(e.bad,null);
@@ -463,25 +463,25 @@ test('engine records the passes of each frame, the variant compilation, allocati
  const custom={...base,cleanup:.5};for(let i=0;i<10;i++)assert.ok(e.render(video,64,36,custom,.1+i/30));
  e.budget.configure({...custom,temporal:1},36);e.budget.degrade();d.stop();
  const r=d.report(),[x,y]=r.segments;assert.equal(r.segments.length,2);
- assert.deepEqual(JSON.parse(JSON.stringify(x.passes)),[{sequence:'upload,spatial@highp.0.1.4.1.0.0.1.1,casFiltered#1',frames:2}]);assert.deepEqual(JSON.parse(JSON.stringify(x.final)),{name:'casFiltered',filterId:1});
- assert.deepEqual(JSON.parse(JSON.stringify(y.passes)),[{sequence:'upload,spatial,casFiltered#1',frames:8},{sequence:'upload,spatial@highp.1.1.4.1.0.0.1.1,casFiltered#1',frames:2}],'the generic shader drew while the variant compiled (8 frames without KHR_parallel_shader_compile)');
+ assert.deepEqual(JSON.parse(JSON.stringify(x.passes)),[{sequence:'upload,spatial@highp.0.1.4.1.0.0.1.1.0,casFiltered#1',frames:2}]);assert.deepEqual(JSON.parse(JSON.stringify(x.final)),{name:'casFiltered',filterId:1});
+ assert.deepEqual(JSON.parse(JSON.stringify(y.passes)),[{sequence:'upload,spatial,casFiltered#1',frames:8},{sequence:'upload,spatial@highp.1.1.4.1.0.0.1.1.0,casFiltered#1',frames:2}],'the generic shader drew while the variant compiled (8 frames without KHR_parallel_shader_compile)');
  const types=r.events.map(v=>v.type);assert.ok(types.includes('compile')&&types.includes('degrade'),types.join(','));
- const compile=r.events.find(v=>v.type==='compile');assert.equal(compile.name,'spatial@highp.1.1.4.1.0.0.1.1');assert.equal(compile.wait,false);assert.equal(compile.frames,8);assert.ok(compile.ms>=0);
+ const compile=r.events.find(v=>v.type==='compile');assert.equal(compile.name,'spatial@highp.1.1.4.1.0.0.1.1.0');assert.equal(compile.wait,false);assert.equal(compile.frames,8);assert.ok(compile.ms>=0);
  const degrade=r.events.find(v=>v.type==='degrade');assert.match(degrade.reason,/Temporal/);assert.equal(degrade.revision,1);
  assert.ok(!r.events.some(v=>v.type==='target'),'targets allocated before the measurement are not events');
  d.start();assert.ok(e.render(video,128,72,{...custom,output:'72'},.2));const t=d.report().events.find(v=>v.type==='target');assert.ok(t&&t.name==='scaled'&&t.w===128&&t.h===72&&t.bytes===128*72*4&&t.realloc===false,JSON.stringify(t));
- assert.equal(d.report().segments[0].passes[0].sequence,'upload,spatial@highp.1.1.4.1.0.0.1.1,easu,casFiltered#1');
+ assert.equal(d.report().segments[0].passes[0].sequence,'upload,spatial@highp.1.1.4.1.0.0.1.1.0,easu,casFiltered#1');
  // Deferred last pass (Fluidez): marked as run at present().
  assert.ok(e.render(video,64,36,custom,.3,false,'paced0',true));assert.match(d.report().segments.at(-1).passes[0].sequence,/casFiltered#1@present$/);
 });
 // Audit F8: the spatial variant of the saved settings is compiled in the constructor, not inside the first frames.
 test('engine pre-warms the spatial variant of the given settings together with the default one',()=>{const a=api(),shaders={spatial:'#version 300 es\nvoid main(){}',copy:'#version 300 es\nvoid main(){}'};
  let gl=fakeGl(10);new a.Engine(gl,shaders,{settings:{cleanup:.5}});assert.equal(gl.calls.programs,4,'two shaders, the default variant and the settings variant');
- gl=fakeGl(10);const e=new a.Engine(gl,shaders,{settings:{cleanup:.5}});assert.equal(e.spatialVariant({cleanup:.5,deband:.6,chroma:.75,detail:0,antialias:0,debandTaps:4,quantize:true,selective:true}),'spatial@mediump.1.1.4.1.0.0.1.1','ready on the first frame');assert.equal(gl.calls.programs,4);
+ gl=fakeGl(10);const e=new a.Engine(gl,shaders,{settings:{cleanup:.5}});assert.equal(e.spatialVariant({cleanup:.5,deband:.6,chroma:.75,detail:0,antialias:0,debandTaps:4,quantize:true,selective:true}),'spatial@mediump.1.1.4.1.0.0.1.1.0','ready on the first frame');assert.equal(gl.calls.programs,4);
  gl=fakeGl(10);new a.Engine(gl,shaders,{settings:{}});assert.equal(gl.calls.programs,3,'the defaults are already warm');
  gl=fakeGl(10);new a.Engine(gl,shaders,{settings:{cleanup:0,deband:0,chroma:0,detail:0}});assert.equal(gl.calls.programs,3,'no spatial pass, nothing more to warm');
  gl=fakeGl(10);new a.Engine(gl,shaders,{settings:{processingMode:'quality'}});assert.equal(gl.calls.programs,3,'without float targets the quality variant still quantizes: same as the default');
- gl=fakeGl(23);assert.ok(new a.Engine(gl,shaders,{settings:{temporal:.5,antialias:.5}}).programs['spatial@highp.0.1.4.1.0.0.1.1'],'with temporal the AA leaves the spatial pass');assert.equal(gl.calls.programs,3);
+ gl=fakeGl(23);assert.ok(new a.Engine(gl,shaders,{settings:{temporal:.5,antialias:.5}}).programs['spatial@highp.0.1.4.1.0.0.1.1.1'],'with temporal the AA leaves the spatial pass');assert.equal(gl.calls.programs,4,'the fused temporal variant is warmed too');
  assert.ok(Number.isFinite(new a.Engine(fakeGl(10),shaders).warmMs));
 });
 
@@ -568,7 +568,7 @@ test('temporal runs one pass on a single upload texture',()=>{
  const a=api(),uploads=[],base=renderGl();let bound=null,id=0;
  const gl=new Proxy(base,{get(t,k){if(k==='createTexture')return ()=>({id:++id});if(k==='bindTexture')return (_,tex)=>{bound=tex;};
   if(k==='texImage2D')return (...args)=>{if(args.length===6)uploads.push(bound);};return t[k];}});
- const d=a.createDiagnostics(),e=new a.Engine(gl,shaderSet,{diagnostics:d}),video={videoWidth:64,videoHeight:36},s=a.normalize({temporal:.5,deband:.6});
+ const d=a.createDiagnostics(),e=new a.Engine(gl,shaderSet,{diagnostics:d}),video={videoWidth:64,videoHeight:36},s=a.normalize({temporal:.5,cleanup:0,deband:0,chroma:0,detail:0});
  const draws=[],draw=e.draw.bind(e);e.draw=(name,target,w,h,textures={},u)=>{draws.push({name,textures});return draw(name,target,w,h,textures,u);};
  d.start();for(let i=0;i<3;i++)assert.ok(e.render(video,64,36,s,i/30));d.stop();
  const seq=d.report().segments.flatMap(x=>x.passes.map(p=>p.sequence));
@@ -577,6 +577,20 @@ test('temporal runs one pass on a single upload texture',()=>{
  assert.equal(Object.keys(e.targets).some(k=>/^(low|motion|cut|raw)/.test(k)),false,'no motion-search targets');
  const temporal=draws.filter(x=>x.name==='temporal');assert.equal(temporal.length,3);
  assert.deepEqual(Object.keys(temporal[1].textures).sort(),['history','source']);});
+// Estabilidade fused into the spatial pass (spec addendum): with spatial filters there is no separate temporal pass;
+// the spatial pass reads the history and writes the other history target (ping-pong, float).
+test('temporal fuses into the spatial pass',()=>{
+ const a=api(),d=a.createDiagnostics(),e=new a.Engine(renderGl(),shaderSet,{diagnostics:d}),video={videoWidth:64,videoHeight:36},s=a.normalize({temporal:.5,deband:.6});
+ const draws=[],draw=e.draw.bind(e);e.draw=(name,target,w,h,textures={},u)=>{draws.push({name,target,textures,u});return draw(name,target,w,h,textures,u);};
+ d.start();for(let i=0;i<3;i++)assert.ok(e.render(video,64,36,s,i/30));d.stop();
+ const seq=d.report().segments.flatMap(x=>x.passes.map(p=>p.sequence));
+ assert.ok(seq.length&&seq.every(q=>/spatial/.test(q)&&!/temporal/.test(q)),JSON.stringify(seq));
+ const sp=draws.filter(x=>/^spatial/.test(x.name)||x.name&&x.name.program);assert.equal(sp.length,3);
+ assert.deepEqual(Object.keys(sp[1].textures).sort(),['history','source']);
+ assert.ok(sp[1].target===e.targets.history0||sp[1].target===e.targets.history1,'spatial writes a history target');
+ assert.notEqual(sp[1].target,sp[2].target,'ping-pong');assert.equal(sp[2].textures.history,sp[1].target.texture,'reads the previous output');
+ const plan=a.framePlan(s,a.createBudget(),64,36,64,36,true);assert.equal(plan.spatial.temporal,.5);assert.equal(plan.temporal,.5);
+ assert.notEqual(a.spatialKey(a.spatialProfile(plan.spatial)),a.spatialKey(a.spatialProfile({...plan.spatial,temporal:0})),'the variant key carries temporal');});
 // Audit 10.2.4: temporal and the separate AA run on WebGPU too; only neural restoration hands frames to WebGL2.
 test('only neural restoration is WebGL2-only in the frame plan',()=>{const a=api(),b=a.createBudget(),plan=s=>a.framePlan(a.normalize(s),b,1920,1080,2560,1440,true);
  assert.equal(a.rendererSupports(plan({temporal:.5,antialias:.5})),true);assert.equal(plan({temporal:.5,antialias:.5}).antialiasPath,'separate');

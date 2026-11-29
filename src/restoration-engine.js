@@ -473,14 +473,14 @@
   function spatialProfile(u,precision='highp'){
     // Taps as the generic loop counts them: tap i runs while i < debandTaps.
     const deband=u.deband>0,taps=deband&&u.debandTaps>0?Math.min(4,Math.ceil(u.debandTaps)):0;
-    return {precision,cleanup:u.cleanup>0,deband,taps,chroma:u.chroma>0,detail:u.detail>0,antialias:u.antialias>0,quantize:!!u.quantize,selective:!!u.selective};
+    return {precision,cleanup:u.cleanup>0,deband,taps,chroma:u.chroma>0,detail:u.detail>0,antialias:u.antialias>0,quantize:!!u.quantize,selective:!!u.selective,temporal:u.temporal>0};
   }
   // Cache key of a spatial profile: its fields joined with '.' (booleans as 1/0).
-  function spatialKey(p){return [p.precision,p.cleanup,p.deband,p.taps,p.chroma,p.detail,p.antialias,p.quantize,p.selective].map(v=>v===true?1:v===false?0:v).join('.');}
+  function spatialKey(p){return [p.precision,p.cleanup,p.deband,p.taps,p.chroma,p.detail,p.antialias,p.quantize,p.selective,p.temporal].map(v=>v===true?1:v===false?0:v).join('.');}
   // Spatial shader source with the profile's #define lines inserted after its #version line.
   function spatialSource(code,p){
     const lines=['#define SPATIAL_FIXED 1','#define SPATIAL_PRECISION '+p.precision,'#define SPATIAL_TAPS '+p.taps.toFixed(1),'#define SPATIAL_QUANTIZE '+p.quantize,'#define SPATIAL_SELECTIVE '+p.selective];
-    for(const k of ['cleanup','deband','chroma','detail','antialias'])lines.push('#define SPATIAL_'+k.toUpperCase()+' '+(p[k]?1:0));
+    for(const k of ['cleanup','deband','chroma','detail','antialias','temporal'])lines.push('#define SPATIAL_'+k.toUpperCase()+' '+(p[k]?1:0));
     const at=code.indexOf('\n');return code.slice(0,at+1)+lines.join('\n')+'\n'+code.slice(at+1);
   }
   // SGSR precision as the spatial pass: mediump color math on half-precision GPUs, highp elsewhere.
@@ -499,8 +499,9 @@
       const temporalEnabled=s.temporal>0&&budget.temporalAllowed;
       // Without temporal, AA runs inside the spatial pass (no extra full-frame pass).
       const antialias=s.antialias>0&&budget.antialiasAllowed?s.antialias:0,fusedAntialias=temporalEnabled?0:antialias;
+      // Estabilidade fused into the spatial pass (spec addendum): strength in plan.spatial.temporal.
       if(cleanup>0||deband>0||chroma>0||detail>0||fusedAntialias>0)
-        plan.spatial={cleanup,deband,chroma,detail,antialias:fusedAntialias,debandTaps:budget.debandTaps,quantize:!(quality&&floatTargets),selective:s.spatialMode==='selective'};
+        plan.spatial={cleanup,deband,chroma,detail,antialias:fusedAntialias,debandTaps:budget.debandTaps,quantize:!(quality&&floatTargets),selective:s.spatialMode==='selective',temporal:temporalEnabled?s.temporal:0};
       if(temporalEnabled){plan.temporal=s.temporal;plan.antialias=antialias;}
       // Where the AA runs (audit C03): 'separate' after temporal, 'fused' in the spatial pass, null when off.
       plan.antialiasPath=antialias>0?(temporalEnabled?'separate':'fused'):null;
@@ -720,15 +721,18 @@
             this.draw('nnFeatures',features,w,h,{source});
             this.draw('nnApply',restored,w,h,{source,featA:features.texture,featB:features.second},{strength:plan.neural});source=restored.texture;
           }
+          const temporalEnabled=plan.temporal>0,valid=temporalEnabled&&historyValid(this.previous,time,w,h);
           if(plan.spatial){
-            const spatial=this.target('spatial',w,h,plan.quality),u=plan.spatial;
-            this.draw(this.spatialVariant(u),spatial,w,h,{source},u);source=spatial.texture;
+            const u=plan.spatial;
+            if(temporalEnabled){
+              // Fused Estabilidade: the spatial pass blends with the history and writes the other history target.
+              const index=(this.historyIndex||0)^1,history=this.target('history'+(index^1),w,h,true),out=this.target('history'+index,w,h,true);
+              this.draw(this.spatialVariant(u),out,w,h,{source,history:history.texture},{...u,temporal:valid?u.temporal:0});source=out.texture;this.historyIndex=index;
+            }else{const spatial=this.target('spatial',w,h,plan.quality);this.draw(this.spatialVariant(u),spatial,w,h,{source},u);source=spatial.texture;}
           }
-          const temporalEnabled=plan.temporal>0;
-          if(temporalEnabled){
+          if(temporalEnabled&&!plan.spatial){
             // Zero-vector Estabilidade (2026-11-29): blends with the history at the same pixel, no motion search.
             const index=(this.historyIndex||0)^1,history=this.target('history'+(index^1),w,h,true),temporal=this.target('history'+index,w,h,true);
-            const valid=historyValid(this.previous,time,w,h);
             this.draw('temporal',temporal,w,h,{source,history:history.texture},{temporal:valid?plan.temporal:0});source=temporal.texture;
             this.historyIndex=index; // Ping-pong retains both histories without two extra copies.
           }
