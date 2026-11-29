@@ -1,0 +1,12 @@
+[
+ {"renderer":"gl","path":"video","seconds":6,"limit":true},
+ {"renderer":"gpu","path":"video","seconds":6,"limit":true},
+ {"renderer":"gl","path":"direct","fluid":true,"seconds":6,"limit":true},
+ {"renderer":"gpu","path":"direct","fluid":true,"seconds":6,"limit":true},
+ {"renderer":"gl","path":"video","seconds":6,"limit":true,"stress":800},
+ {"renderer":"gpu","path":"video","seconds":6,"limit":true,"stress":800},
+ {"renderer":"gl","path":"direct","fluid":true,"seconds":6,"limit":true,"stress":800},
+ {"renderer":"gpu","path":"direct","fluid":true,"seconds":6,"limit":true,"stress":800},
+ {"renderer":"gl","path":"video","seconds":6,"limit":true,"overrides":{"cleanup":0.5,"deband":0.3,"detail":0.2,"sharpness":3,"antialias":0.5,"temporal":0.5}},
+ {"renderer":"gpu","path":"video","seconds":6,"limit":true,"overrides":{"cleanup":0.5,"deband":0.3,"detail":0.2,"sharpness":3,"antialias":0.5,"temporal":0.5}}
+]
