@@ -39,6 +39,8 @@
   }
   // Monotonic clock for the measurement's events and compile times (Date.now where performance is absent: node tests).
   const clock=typeof performance!=='undefined'?()=>performance.now():()=>Date.now();
+  // Audit 10.2.4 E1: frames a renderer may have on the GPU before the next one is skipped instead of queued.
+  const MAX_IN_FLIGHT=2;
   // True when the previous temporal frame has the same size and is newer by under 0.25 s (history reusable).
   function historyValid(previous,time,w,h){return !!previous && previous.w===w && previous.h===h && time>previous.time && time-previous.time<.25;}
   // Auto renders at the height the video occupies on screen in physical pixels, so
@@ -183,7 +185,7 @@
         if(current?.key!==key){if(current)current.activeMs+=current.last-current.since;
           let segment=byKey.get(key);
           if(!segment){if(segments.length>=256){this.stop('limite de 256 configurações');return null;}
-            segment={key,config,frames:0,visits:0,activeMs:0,since:time,last:time,dropped:0,skipped:0,gpu:[],gpuMethod:null,passes:new Map(),final:null,finalScheduled:0,finalExecuted:0,presented:0,discarded:0,repeated:0};for(const k of INTERVALS)segment[k]=series(COST.includes(k)?'cost':'frame');segments.push(segment);byKey.set(key,segment);}
+            segment={key,config,frames:0,visits:0,activeMs:0,since:time,last:time,dropped:0,skipped:0,busy:0,gpu:[],gpuMethod:null,passes:new Map(),final:null,finalScheduled:0,finalExecuted:0,presented:0,discarded:0,repeated:0};for(const k of INTERVALS)segment[k]=series(COST.includes(k)?'cost':'frame');segments.push(segment);byKey.set(key,segment);}
           segment.visits++;segment.since=segment.last=time;current=segment;}
         current.frames++;current.last=time;return current;
       },
@@ -226,6 +228,8 @@
         if(!recording||!target||!INTERVALS.includes(kind)||!Number.isFinite(ms)||ms<0&&kind!=='late')return;push(target[kind],ms);},
       // Adds n frames dropped by the pacer to the current segment.
       dropped(n){if(recording&&current&&n>0)current.dropped+=n;},
+      // Adds n frames left untreated because the GPU still had MAX_IN_FLIGHT frames (audit 10.2.4 E1).
+      busy(n){if(recording&&current&&n>0)current.busy+=n;},
       // Adds n frames skipped by the <video> element to the current segment.
       skipped(n){if(recording&&current&&n>0)current.skipped+=n;},
       // One row per second of stream telemetry, t in seconds since the start; at most an hour.
@@ -242,7 +246,7 @@
         // as scheduled (a deferred last pass is marked @present); presentation says how many of them ran.
         frames:{columns:['id','segment','renderedMs','presentedMs','state'],rows:frameRows,truncated:frameCut},
         segments:segments.map(segment=>{const {config,frames,visits,gpu,dropped,skipped}=segment,durationMs=segment.activeMs+(segment===current?segment.last-segment.since:0);
-          const sorted=[...gpu].sort((a,b)=>a-b),row={config,frames,durationMs,drawFps:durationMs>0?(frames-visits)*1000/durationMs:null,pacerDropped:dropped,videoSkipped:skipped,
+          const sorted=[...gpu].sort((a,b)=>a-b),row={config,frames,durationMs,drawFps:durationMs>0?(frames-visits)*1000/durationMs:null,pacerDropped:dropped,videoSkipped:skipped,gpuBusySkipped:segment.busy,
             passes:[...segment.passes].sort((a,b)=>b[1]-a[1]).map(([sequence,count])=>({sequence,frames:count})),final:segment.final,
             presentation:{finalScheduled:segment.finalScheduled,finalExecuted:segment.finalExecuted,presented:segment.presented,discarded:segment.discarded,repeated:segment.repeated},
             gpu:{method:segment.gpuMethod,fenceScope:segment.fenceScope??null,count:gpu.length,p50:percentile(sorted,.5),p95:percentile(sorted,.95),p99:percentile(sorted,.99),samplesMs:[...gpu]}};
@@ -542,6 +546,8 @@
     constructor(gl,shaders,options={}){
       this.gl=gl;this.renderer='webgl2';this.programs={};this.targets={};this.queries=[];this.budget=this.newBudget();this.previous=null;this.frames=0;this.diagnostics=options.diagnostics||createDiagnostics();this.ext=gl.getExtension('EXT_disjoint_timer_query_webgl2');
       this.fenceTiming=!this.ext&&typeof gl.fenceSync==='function';this.fence=null;this.fenceAt=-Infinity;this.fenceValues=[];this.fenceGeneration=0;this.gpuEstimate=null;
+      // flights: one fence per rendered frame until the GPU finishes it (busy(), audit 10.2.4 E1).
+      this.flights=[];this.canFence=typeof gl.fenceSync==='function';
       this.floatTargets=!!gl.getExtension('EXT_color_buffer_float');
       this.spatialPrecision=spatialPrecision(gl,options.spatialPrecision);this.spatialCode=options.spatialVariants===false?null:shaders.spatial||null;
       this.spatialJobs=new Map();this.spatialUsed=new Map();this.spatialFailed=new Set();this.parallelCompile=gl.getExtension('KHR_parallel_shader_compile');
@@ -641,6 +647,13 @@
     dropQuery(item){for(const q of [].concat(item.q))this.gl.deleteQuery(q);}
     // A slot leaving the pacer without being presented: its render() time still counts, its frame was discarded.
     flushSlot(t){if(t.pendingQuery){this.queries.push(t.pendingQuery);t.pendingQuery=null;}t.final=null;this.diagnostics.discarded(t.ticket);t.ticket=null;}
+    // Drops the fences of frames the GPU finished (status read without blocking); a lost context drops them all.
+    pruneFlights(){const gl=this.gl;if(gl.isContextLost()){this.flights=[];return;}
+      this.flights=this.flights.filter(f=>{if(gl.getSyncParameter(f,gl.SYNC_STATUS)!==gl.SIGNALED)return true;gl.deleteSync(f);return false;});}
+    // Frames rendered and not yet finished by the GPU.
+    get inFlight(){return this.flights.length;}
+    // True with MAX_IN_FLIGHT frames still on the GPU: the caller skips the next frame instead of queuing it.
+    busy(){this.pruneFlights();return this.flights.length>=MAX_IN_FLIGHT;}
     // Reads finished GPU timer queries into the budget and the measurement; a disjoint drops them all.
     poll(){const gl=this.gl;if(!this.ext)return;
       if(gl.getParameter(this.ext.GPU_DISJOINT_EXT)){for(const item of this.queries)this.dropQuery(item);this.queries=[];this.diagnostics.disjoint();return;}
@@ -748,6 +761,7 @@
         const ticket=segment?this.diagnostics.rendered(segment,!!deferredSlot,!outputTarget):null;
         if(outputTarget){const t=this.targets[outputTarget];if(t)t.ticket=ticket;}else this.lastPresented=ticket;
         if(this.fenceTiming&&!this.fence&&started-this.fenceAt>=500)this.startFence(started,s.mode,segment,deferredSlot?'before-final':'full-frame');
+        if(this.canFence){this.pruneFlights();const f=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);if(f)this.flights.push(f);}
         this.frames++;return true;
       }finally{this.trace=null;
         if(q){gl.endQuery(this.ext.TIME_ELAPSED_EXT);const item={q,mode:s.mode,revision,segment};if(deferredSlot)deferredSlot.pendingQuery=item;else this.queries.push(item);}
@@ -783,10 +797,10 @@
       for(const t of Object.values(this.targets)){gl.deleteTexture(t.texture);if(t.second)gl.deleteTexture(t.second);gl.deleteFramebuffer(t.fbo);}
       for(const p of Object.values(this.programs))gl.deleteProgram(p.program);
       for(const item of this.queries)this.dropQuery(item);for(const t of Object.values(this.targets))if(t.pendingQuery)this.dropQuery(t.pendingQuery);
-      if(this.fence){gl.deleteSync(this.fence.sync);this.fence=null;}
+      if(this.fence){gl.deleteSync(this.fence.sync);this.fence=null;}for(const f of this.flights||[])gl.deleteSync(f);this.flights=[];
       for(const job of this.spatialJobs?.values()||[]){gl.deleteProgram(job.program);for(const s of job.objects)gl.deleteShader(s);}this.spatialJobs?.clear();this.spatialUsed?.clear();
       gl.deleteTexture(this.input);gl.deleteBuffer(this.buffer);gl.deleteVertexArray(this.vao);this.targets={};this.programs={};this.queries=[];
     }
   }
-  globalThis.BxRestoration={readStats,createAutoFluidity,autoRenderer,AUTO_WEBGPU,framePlan,planEffective,rendererSupports,segmentConfig,sgsrParams,sgsrSource,spatialPrecision,spatialProfile,spatialKey,spatialSource,liveCadence,cadenceMargin,streamSummary,qpFromBitsPerPixel,compressionLevel,compressionScales,presets,presetOf,createPacer,createRtpClock,frameStats,serverCadenceStats,applySmoothing,h264Profile,decoderSummary,createDiagnostics,captureVideoStats,downloadReport,Engine,defaults,normalize,historyValid,createBudget,outputSize,resolveOutput};
+  globalThis.BxRestoration={MAX_IN_FLIGHT,readStats,createAutoFluidity,autoRenderer,AUTO_WEBGPU,framePlan,planEffective,rendererSupports,segmentConfig,sgsrParams,sgsrSource,spatialPrecision,spatialProfile,spatialKey,spatialSource,liveCadence,cadenceMargin,streamSummary,qpFromBitsPerPixel,compressionLevel,compressionScales,presets,presetOf,createPacer,createRtpClock,frameStats,serverCadenceStats,applySmoothing,h264Profile,decoderSummary,createDiagnostics,captureVideoStats,downloadReport,Engine,defaults,normalize,historyValid,createBudget,outputSize,resolveOutput};
 })();

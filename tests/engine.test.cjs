@@ -533,3 +533,29 @@ test('Fluidez Auto: Máxima after 2 s of irregular server cadence, back to Equil
  assert.equal(at(1,15000),'balanced','steady for 10 s');
  assert.equal(at(null,16000),'balanced');assert.equal(at(5,16100),'balanced');assert.equal(at(NaN,17000),'balanced');assert.equal(at(5,18200),'balanced','no reading restarts the timer');
 });
+// Audit 10.2.4 E1: frames sent to the GPU and not finished yet. A fence per render(), read without blocking;
+// with two still on the GPU the engine reports busy, so the adapter does not queue a third.
+function fenceGl(){const base=renderGl(),fences=[],deleted=[];let lost=false;return {fences,deleted,lose(){lost=true;},gl:new Proxy(base,{get(t,k){
+ if(k==='fenceSync')return ()=>{const f={signaled:false};fences.push(f);return f;};if(k==='getSyncParameter')return f=>f.signaled?'SIGNALED':'UNSIGNALED';
+ if(k==='deleteSync')return f=>deleted.push(f);if(k==='isContextLost')return ()=>lost;return t[k];}})};}
+test('engine counts frames in flight with fences and reports busy at two',()=>{
+ const a=api(),f=fenceGl(),e=new a.Engine(f.gl,shaderSet),video={videoWidth:64,videoHeight:36},s=a.normalize({});e.fenceTiming=false;
+ assert.equal(a.MAX_IN_FLIGHT,2);assert.equal(e.busy(),false);
+ assert.ok(e.render(video,64,36,s,0));assert.equal(e.inFlight,1);assert.equal(e.busy(),false,'one frame on the GPU is normal');
+ assert.ok(e.render(video,64,36,s,.033));assert.equal(e.inFlight,2);assert.equal(e.busy(),true,'two still on the GPU: busy');
+ f.fences[0].signaled=true;assert.equal(e.busy(),false);assert.equal(e.inFlight,1);assert.equal(f.deleted.length,1,'a finished fence is deleted');
+ for(const x of f.fences)x.signaled=true;assert.ok(e.render(video,64,36,s,.066));assert.equal(e.inFlight,1,'render() prunes finished fences too');
+ assert.ok(e.render(video,64,36,s,.1));assert.equal(e.busy(),true);e.destroy();assert.equal(e.inFlight,0);assert.equal(f.deleted.length,f.fences.length,'destroy deletes pending fences');
+ const g=fenceGl(),e2=new a.Engine(g.gl,shaderSet);e2.fenceTiming=false;e2.render(video,64,36,s,0);e2.render(video,64,36,s,.033);assert.equal(e2.busy(),true);
+ g.lose();assert.equal(e2.busy(),false,'a lost context never stays busy');assert.equal(e2.inFlight,0);});
+test('WebGPU engine counts submitted frames until the queue reports them done',async()=>{
+ const G=gpuApi({}).GpuEngine,resolvers=[],fake={inFlight:0,failed:null,device:{queue:{onSubmittedWorkDone:()=>new Promise((res,rej)=>resolvers.push({res,rej}))}}};
+ const busy=()=>G.prototype.busy.call(fake),track=()=>G.prototype.track.call(fake);
+ assert.equal(busy(),false);track();assert.equal(busy(),false);track();assert.equal(fake.inFlight,2);assert.equal(busy(),true);
+ resolvers[0].res();await null;await null;assert.equal(fake.inFlight,1);assert.equal(busy(),false);
+ resolvers[1].rej(new Error('lost'));await null;await null;assert.equal(fake.inFlight,0,'a rejected wait (device lost) also leaves the count');
+ track();track();fake.failed='x';assert.equal(busy(),false,'a failed renderer is never busy');});
+test('frames left untreated by a busy GPU are counted in the segment of the measurement',()=>{
+ const a=api(),d=a.createDiagnostics(),b=a.createBudget(),s=a.normalize({});d.busy(3);
+ d.start();d.frame(a.segmentConfig(s,b,64,36,64,36,0,false,true,'webgl2'),0);d.busy(2);d.busy(0);d.busy(1);d.stop();
+ assert.equal(d.report().segments[0].gpuBusySkipped,3);});

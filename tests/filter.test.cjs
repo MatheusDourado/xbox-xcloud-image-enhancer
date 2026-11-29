@@ -79,3 +79,16 @@ test('paced FPS tracks successful submissions and summarizes at most four times 
  for(let i=101;i<=220;i++){now=100+i*20;player.$video.currentTime=i*.02;player.updateFrame();raf();}
  assert.equal(s.fpsShown,0);assert.equal(s.pacing,null);assert.ok(s.fpsTreated>49);
 });
+// Audit 10.2.4 E1: with two frames still on the GPU the next one is not treated (no queue growth); it is counted.
+test('updateFrame skips the treatment while the engine reports frames in flight',()=>{
+ const {context,player}=load(null),api=context.window.BxImageFilter;let now=0,busy=false,renders=0;
+ context.performance={now:()=>now};context.screen={height:96};context.requestAnimationFrame=()=>1;
+ const engine={frames:0,budget:{revision:0,cuts:[]},ext:true,outputSize:()=>({width:128,height:96}),render(){renders++;this.frames++;return true;},busy:()=>busy,present:()=>true,diagnostics:{interval(){},dropped(){}}};
+ Object.assign(player,{bxEngine:engine,bxRender:engine,gl:{useProgram(){},isContextLost:()=>false},$canvas:{width:128,height:96},$video:{width:128,height:96},targetFps:60});
+ Object.assign(api.settings,{fluidity:'off'});
+ for(let i=0;i<4;i++){now=100+i*20;player.$video.currentTime=i*.02;player.updateFrame();}
+ assert.equal(renders,4);assert.equal(api.status.busySkipped,0);
+ busy=true;for(let i=4;i<10;i++){now=100+i*20;player.$video.currentTime=i*.02;player.updateFrame();}
+ assert.equal(renders,4,'no frame is queued behind two on the GPU');assert.equal(api.status.busySkipped,6);
+ busy=false;now+=20;player.$video.currentTime=1;player.updateFrame();assert.equal(renders,5,'treatment resumes once the GPU catches up');
+});

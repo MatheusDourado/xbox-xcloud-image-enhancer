@@ -78,6 +78,11 @@ html = r'''<!doctype html><meta charset="utf-8"><pre id="result">Running</pre>
  // GPU time from timestamp-query feeds the budget like the WebGL2 timer.
  if(gpu.timestamps){const st={...base,deband:.6,output:'native',gpuBudget:3};for(let i=0;i<8;i++){gpu.render(input,W,H,st,1);await new Promise(r=>setTimeout(r,20));}
   gpu.poll();check(gpu.budget.values.length>0&&gpu.budget.values.every(v=>v>=0&&v<100),'timestamp-query samples reach the budget',gpu.budget.values.slice(0,4));}
+ // Audit 10.2.4 E1: frames submitted and not yet done count as in flight; two make the renderer busy until the queue drains.
+ {glc.width=gpc.width=W;glc.height=gpc.height=H;const st={...base,deband:.6,output:'native'};await gpu.device.queue.onSubmittedWorkDone();await new Promise(r=>setTimeout(r,0));
+  const idle=gpu.inFlight;gpu.render(input,W,H,st,1);const one=gpu.busy();gpu.render(input,W,H,st,1);const two=gpu.busy(),n=gpu.inFlight;
+  await gpu.device.queue.onSubmittedWorkDone();await new Promise(r=>setTimeout(r,0));
+  check(idle===0&&!one&&two&&n===2&&!gpu.busy()&&gpu.inFlight===0,'busy() holds two frames in flight and clears when the queue drains',{idle,one,two,n,after:gpu.inFlight});}
  // A validation error stops the renderer (the owner falls back to WebGL2): no silent drawing after it.
  check(!errors.length,'No WebGPU errors',errors);
  {const failed=[];const e2c=document.createElement('canvas');e2c.width=W;e2c.height=H;const e2=await BxWebGPU.create(e2c);e2.onfail=r=>failed.push(r);e2.fail('test');

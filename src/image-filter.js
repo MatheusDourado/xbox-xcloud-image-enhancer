@@ -35,7 +35,9 @@
   // Audit C02: what the last frame really ran (BxRestoration.planEffective: strengths after the compression adaptation
   // and the GPU budget, the AA path, requested values and the budget's cuts) and every reduction of the current
   // budget in order ({step, reason, revision, source}); status.adaptation is only the last reason.
-  effective:null,cuts:[]};
+  effective:null,cuts:[],
+  // Audit 10.2.4 E1: frames left untreated because two were still on the GPU (engine.busy), since the page loaded.
+  busySkipped:0};
  let activeEngine=null,activePlayer=null;
  // Physical pixels the video occupies on screen. The canvas CSS box is fixed by Better
  // xCloud (object-fit contain), so this does not depend on the canvas backing size.
@@ -95,7 +97,7 @@
   async exportMeasurement(){const engine=activeEngine,player=activePlayer;if(!engine)return null;player?.bxEngine?.poll();player?.bxGpu?.engine?.poll();engine.diagnostics.stop();
    const report=engine.diagnostics.report();report.final=await BxRestoration.captureVideoStats(player?.$video,peer());report.net=status.net;
    report.status={fpsTreated:status.fpsTreated,fpsShown:status.fpsShown,capture:status.capture,fluidity:status.fluidity??null,adaptive:status.adaptive,smoothing:status.smoothing??null,pacing:status.pacing??null,origin:status.origin??null,gpuP95:status.gpuP95,gpuEstimate:status.gpuEstimate,measurement:status.measurement,neural:status.neural,
-    adaptation:status.adaptation,cuts:status.cuts,effective:status.effective,display:status.display??null,panelHz:status.panelHz,resolution:status.resolution,renderer:{...status.renderer},stream:status.stream,warnings:status.warnings.map(w=>w.text)};
+    adaptation:status.adaptation,cuts:status.cuts,effective:status.effective,busySkipped:status.busySkipped,display:status.display??null,panelHz:status.panelHz,resolution:status.resolution,renderer:{...status.renderer},stream:status.stream,warnings:status.warnings.map(w=>w.text)};
    const saved=report.segments.length>0;if(saved)BxRestoration.downloadReport(report);
    report.saved=saved;return report;},
   // Clipboard: the Android app's bridge first (its WebView may deny navigator.clipboard).
@@ -492,6 +494,9 @@
    player.bxCadenceMark=now;
   }
  }
+ // True when the engine still has MAX_IN_FLIGHT frames on the GPU: the frame is counted and left untreated, so
+ // the GPU queue (and the latency) cannot grow; the shown cadence falls and the budget adapts (audit 10.2.4 E1).
+ function gpuBusy(player,engine){if(!engine?.busy?.())return false;status.busySkipped++;player.bxDiagnostics?.busy(1);return true;}
  // Treatment error: WebGPU falls back to WebGL2; a WebGL2 error stops the treatment, frames shown untreated.
  function fail(player,error){
   // A WebGPU failure only hands the frames back to WebGL2.
@@ -542,6 +547,7 @@
   if(fps<=0)return;
   if(fps<60){const interval=1000/fps;
    if(d.nextAt==null||ms-d.nextAt>interval)d.nextAt=ms+interval;else if(ms<d.nextAt-2)return;else d.nextAt+=interval;}
+  if(gpuBusy(player,player.bxRender))return;
   try{
    const {renderSettings,shown,ow,oh}=frameSettings(player,w,h),timing=player.bxTiming||(startTiming(player),player.bxTiming);
    // VideoFrame timestamps follow the capture cadence on a monotonic clock (in Chromium, time since
@@ -596,6 +602,8 @@
   const presented=this.bxTiming?.presented,id=Number.isFinite(presented)?presented+'/':'';
   const token=count>0?`${id}${count}:${w}:${h}`:`${id}${time}:${w}:${h}`;
   const newFrame=this.bxLastFrame!==token;
+  // Checked before frameSettings: a skipped frame must not resize (and so clear) the canvas it leaves untouched.
+  if(newFrame&&gpuBusy(this,this.bxRender))return;
   const {renderSettings,shown,ow,oh}=frameSettings(this,w,h);
   const engine=this.bxRender,controls=JSON.stringify(renderSettings)+api.diagnostic+':'+engine.budget.revision+':'+engine.renderer;
   if(this.bxLastFrame===token&&this.bxLastSettings===controls){engine.poll();return;}

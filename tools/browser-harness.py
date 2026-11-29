@@ -5,6 +5,9 @@ probe=r'''
  const checks=[];function check(ok,label){if(!ok)throw new Error(label);checks.push(label);}
  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=96;document.body.append(canvas);
  const gl=canvas.getContext('webgl2',{preserveDrawingBuffer:true,antialias:false});
+ // This suite drives updateFrame several times within one task, where a fence never signals (production: one call
+ // per frame callback). The in-flight limit has its own tests (tests/engine.test.cjs, capture-harness, webgpu-equivalence).
+ BxRestoration.Engine.prototype.busy=()=>false;
  const engine=new BxRestoration.Engine(gl,BxShaders);
  const input=document.createElement('canvas');input.width=128;input.height=96;const ctx=input.getContext('2d');
  const pixels=()=>{const b=new Uint8Array(canvas.width*canvas.height*4);gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,b);return b;};
