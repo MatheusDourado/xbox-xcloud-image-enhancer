@@ -69,7 +69,7 @@ html = r'''<!doctype html><meta charset="utf-8"><pre id="result">Running</pre>
   gpu.computeSpatial=false;check(!bad.length,'VideoFrame through importExternalTexture (compute tile and copy) matches the canvas upload',bad);}
  // Frames the WebGPU renderer hands back: neural restoration stays in WebGL2.
  {const st={...base,neural:1,output:'native'};check(!gpu.supports(st,W,H,W,H)&&!gpu.render(input,W,H,st,1),'WebGPU hands back neural',st);}
- // Audit 10.2.4: temporal (motion search, history) and the separate AA after it, frame by frame against WebGL2, on a
+ // Audit 10.2.4: temporal (zero-vector blend with the history) and the separate AA after it, frame by frame against WebGL2, on a
  // moving input. The temporal pipelines compile on first use; until then supports() is false and WebGL2 draws.
  {const until=async f=>{for(let i=0;i<250&&!f();i++)await new Promise(r=>setTimeout(r,20));return f();};
   check(await until(()=>gpu.temporalReady()),'Temporal pipelines compile');
@@ -86,7 +86,7 @@ html = r'''<!doctype html><meta charset="utf-8"><pre id="result">Running</pre>
    if(paced){const slots=Object.keys(gpu.targets).filter(k=>k.startsWith('paced'));check(!slots.some(k=>gpu.targets[k]===gpu.targets.history0||gpu.targets[k]===gpu.targets.history1),'The temporal history never becomes a pacer slot: '+name);
     if(output==='native')check(slots.length&&slots.every(k=>gpu.targets[k].format==='rgba16float'),'Without an upscale the history is copied into 16F slots (as WebGL2), not quantized',slots.map(k=>gpu.targets[k].format));
     gpu.releasePaced();glE.releasePaced();}}
-  check(!bad.length,'Temporal and the separate AA match WebGL2 frame by frame (motion, history, Quality, Fluidez slots)',bad);
+  check(!bad.length,'Temporal and the separate AA match WebGL2 frame by frame (history, Quality, Fluidez slots)',bad);
   // The comparison exercises the blend: on this moving input the temporal frame differs from the same frame without it.
   {glc.width=gpc.width=W;glc.height=gpc.height=H;const st={...base,deband:.6,chroma:.75,temporal:1,output:'native'};glE.resetHistory();for(let f=0;f<6;f++){paint(f);glE.render(seq,W,H,st,1+f/30);}
    const a=glRead();glE.resetHistory();glE.render(seq,W,H,{...st,temporal:0},2);const d=diff(a,glRead());check(d.mean>.01&&d.max>=2,'Temporal changes the moving image (the test is not comparing two pass-throughs)',d);}

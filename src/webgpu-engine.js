@@ -20,20 +20,20 @@
     sgsr:(u,w,h)=>[w,h,u.sharp,u.threshold,u.brightness,u.contrast,u.saturation,u.shadows,u.deband,u.diagnostic?1:0,0,0],
     // No parameters: one zeroed vec4.
     copy:()=>[0,0,0,0],
-    // Temporal passes (audit 10.2.4): output size; none; output size and validHistory; strength; AA amount.
-    downsample:(u,w,h)=>[w,h,0,0],cut:()=>[0,0,0,0],motion:(u,w,h)=>[w,h,u.validHistory?1:0,0],temporal:u=>[u.temporal,0,0,0],antialias:u=>[u.amount,0,0,0],
+    // Temporal strength (0 without a valid history); AA amount.
+    temporal:u=>[u.temporal,0,0,0],antialias:u=>[u.amount,0,0,0],
   };
   // Shader file and pipeline constants of each pass name used by framePlan.
-  const SHADER={spatial:'spatial',easu:'easu',cas:'cas',casFiltered:'cas',rcas:'rcas',sgsr:'sgsr',copy:'copy',downsample:'downsample',cut:'cut',motion:'motion',temporal:'temporal',antialias:'antialias'};
+  const SHADER={spatial:'spatial',easu:'easu',cas:'cas',casFiltered:'cas',rcas:'rcas',sgsr:'sgsr',copy:'copy',temporal:'temporal',antialias:'antialias'};
   const CONSTANTS={cas:{LIMIT:0},casFiltered:{LIMIT:1}};
   // Spatial variant: the same profile as the WebGL2 variants, as pipeline-overridable constants.
   function spatialConstants(p){const b=v=>v?1:0;return {FIXED:1,CLEANUP:b(p.cleanup),DEBAND:b(p.deband),CHROMA:b(p.chroma),DETAIL:b(p.detail),ANTIALIAS:b(p.antialias),TAPS:p.taps,QUANTIZE:b(p.quantize),SELECTIVE:b(p.selective)};}
   // WGSL files of each module after common.wgsl: the spatial filters are one function (spatial.wgsl) with a
   // fragment entry (texture source) and a compute entry (workgroup tile of the imported frame).
-  // cut, motion and temporal read more than one texture: multi.wgsl declares bindings 3-6 of the 'multi' layout.
-  const PARTS={spatial:['spatial','spatial-fs'],spatialCompute:['spatial','spatial-cs'],cut:['multi','cut'],motion:['multi','motion'],temporal:['multi','temporal']};
+  // temporal reads the history too: multi.wgsl declares bindings 3-6 of the 'multi' layout.
+  const PARTS={spatial:['spatial','spatial-fs'],spatialCompute:['spatial','spatial-cs'],temporal:['multi','temporal']};
   // Pipelines of the temporal path, [pass, layout kind, target format], built on first use (temporalReady).
-  const TEMPORAL=[['downsample','tex','rgba8unorm'],['cut','multi','rgba8unorm'],['motion','multi','rgba8unorm'],['temporal','multi','rgba16float'],
+  const TEMPORAL=[['temporal','multi','rgba16float'],
     ['antialias','tex','rgba8unorm'],['antialias','tex','rgba16float'],['copy','tex','rgba16float']];
   // WGSL source of a module: common.wgsl plus its parts, with source type and LOAD/SAMPLE for kind ext or tex.
   function wgsl(name,kind,format){let code=[globalThis.BxWgsl.common,...(PARTS[name]||[name]).map(p=>globalThis.BxWgsl[p])].join('\n');const ext=kind==='ext';
@@ -209,27 +209,20 @@
       try{
         // A decoded frame with spatial filters: the fused compute pass reads it directly (no input copy).
         let input=null,src=null;
-        const temporal=plan.temporal>0;if(temporal)this.inputIndex=(this.inputIndex||0)^1;const inputName=this.inputIndex?'input1':'input';
-        if(plan.spatial&&this.computeSpatial&&isFrame(source)&&!temporal){const t=this.target('spatial',w,h,plan.quality),p=this.computePipeline(plan.spatial,t.format);
+        const temporal=plan.temporal>0;
+        if(plan.spatial&&this.computeSpatial&&isFrame(source)){const t=this.target('spatial',w,h,plan.quality),p=this.computePipeline(plan.spatial,t.format);
           if(p){const ext=this.device.importExternalTexture({source}),layout=this.layouts[this.computeLayout(t.format)];
             const group=this.device.createBindGroup({layout,entries:[{binding:0,resource:{buffer:this.uniform('spatial',PACK.spatial(plan.spatial))}},{binding:1,resource:ext},{binding:2,resource:this.sampler},{binding:3,resource:t.view}]});
             passes.push({pipeline:p,group,dispatch:[Math.ceil(w/32),Math.ceil(h/32)]});src=t;trace?.push('spatialCompute');}}
-        if(!src){input=this.importFrame(source,w,h,passes,trace,inputName);if(!input)return false;src=input;}
+        if(!src){input=this.importFrame(source,w,h,passes,trace);if(!input)return false;src=input;}
         if(plan.spatial&&src===input){const t=this.target('spatial',w,h,plan.quality),{pipeline,generic}=this.spatialPipeline(plan.spatial,t.format);if(!pipeline)return false;
           passes.push({pipeline,group:this.bind('tex',this.uniform('spatial',PACK.spatial(plan.spatial)),src.view),view:t.view});src=t;
           trace?.push(generic?'spatial':'spatial@'+R.spatialKey(R.spatialProfile(plan.spatial,'highp')));}
-        // Temporal as in WebGL2 (audit 10.2.4): quarter-size raw frames, scene cut, motion field, then the blend with the
-        // history (ping-pong, rgba16float). The previous raw frame is the other input texture: no copy.
-        if(temporal){const qw=Math.max(1,Math.ceil(w/4)),qh=Math.max(1,Math.ceil(h/4)),index=(this.historyIndex||0)^1;
-          const p=TEMPORAL.slice(0,4).map(([n,k,f])=>this.ready(n,k,f));if(p.some(x=>!x))return false;
-          const low=this.target('low'+index,qw,qh),prevLow=this.target('low'+(index^1),qw,qh),history=this.target('history'+(index^1),w,h,true);
-          const prevRaw=this.target(this.inputIndex?'input':'input1',w,h),valid=R.historyValid(this.previous,time,w,h),cut=this.target('cut',1,1);
-          const motion=this.target('motion',Math.max(1,Math.ceil(w/16)),Math.max(1,Math.ceil(h/16))),out=this.target('history'+index,w,h,true);
-          passes.push({pipeline:p[0],group:this.bind('tex',this.uniform('downsample',PACK.downsample(null,qw,qh)),input.view),view:low.view});
-          passes.push({pipeline:p[1],group:this.bindMulti(null,[low.view,prevLow.view]),view:cut.view});
-          passes.push({pipeline:p[2],group:this.bindMulti(this.uniform('motion',PACK.motion({validHistory:valid},motion.w,motion.h)),[low.view,prevLow.view,cut.view,input.view,prevRaw.view]),view:motion.view});
-          passes.push({pipeline:p[3],group:this.bindMulti(this.uniform('temporal',PACK.temporal({temporal:valid?plan.temporal:0})),[src.view,history.view,motion.view]),view:out.view});
-          src=out;this.historyIndex=index;trace?.push('downsample','cut','motion','temporal');}
+        // Zero-vector Estabilidade as in WebGL2: one blend with the history at the same pixel (ping-pong, rgba16float).
+        if(temporal){const index=(this.historyIndex||0)^1,p=this.ready('temporal','multi','rgba16float');if(!p)return false;
+          const history=this.target('history'+(index^1),w,h,true),out=this.target('history'+index,w,h,true),valid=R.historyValid(this.previous,time,w,h);
+          passes.push({pipeline:p,group:this.bindMulti(this.uniform('temporal',PACK.temporal({temporal:valid?plan.temporal:0})),[src.view,history.view]),view:out.view});
+          src=out;this.historyIndex=index;trace?.push('temporal');}
         this.previous=temporal?{time,w,h}:null;
         if(plan.antialias>0){const t=this.target('aa',w,h,plan.quality),p=this.ready('antialias','tex',t.format);if(!p)return false;
           passes.push({pipeline:p,group:this.bind('tex',this.uniform('antialias',PACK.antialias({amount:plan.antialias})),src.view),view:t.view});src=t;trace?.push('antialias');}
