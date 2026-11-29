@@ -1,5 +1,5 @@
 from pathlib import Path
-# Spec 4: the renderer choice in the real player hook (WebGL2Player from script.js + image-filter.js). WebGPU
+# Spec 4: the renderer choice in the real player hook (WebGL2Player from src/player.js + image-filter.js). WebGPU
 # draws on its own canvas under the WebGL2 one; temporal hands frames back to WebGL2; a failure or a lost
 # device falls back to WebGL2 without a reload; direct capture feeds VideoFrames to WebGPU. Needs a WebGPU
 # adapter (run-browser-tests.py launches it with the WebGPU flags); without one it reports itself skipped.

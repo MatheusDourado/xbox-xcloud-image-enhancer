@@ -24,10 +24,10 @@ var STATES = {currentStream: {peerConnection: null}};
 // Stream resolution and "Impedir queda de resolução" (docs/play-xbox-com.md, medição de 2026-11-09 no Poco F7).
 // The new site announces itself as android with its window size (807×394 on the Poco) and the server answers
 // H.264 Baseline 3.1 in 720p. Declaring windows and 1920×1080 in POST /v5/sessions/cloud/play brings 1080p Main
-// 4.2, as Better xCloud's stream.video.resolution does (getOsNameFromResolution: 1080p → windows, 1080p-hq → tizen).
+// 4.2 (1080p → windows, 1080p-hq → tizen).
 // WebRtcStreamV1 then reports frameDecodedTimeMs = receiveTime + Δ totalDecodeTime / Δ framesDecoded (getStats) to
 // the server, which drops 1080p to 720p within ~15 s at ~21 ms of decoding. With preventDrops the site's getStats
-// sees at most 8 ms per decoded frame (Better xCloud's stream.video.preventResolutionDrops changes the same report
+// sees at most 8 ms per decoded frame (the same report, changed here
 // inside the site's code). Our own telemetry reads the real values (realStats). Both settings are read when the
 // session starts: a change applies to the next stream. Installed here, at document-start, before the site's code.
 // Audit C11: the limit holds between any two reads, not only on the average since the start: each object queried

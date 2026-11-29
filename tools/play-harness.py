@@ -59,7 +59,7 @@ probe=r'''
  let leaked=0;const spy=()=>leaked++;window.addEventListener('keydown',spy);
  dialog.querySelector('.bxif-panel button')?.dispatchEvent(new KeyboardEvent('keydown',{key:'a',bubbles:true}));
  window.removeEventListener('keydown',spy);check(leaked===0,'Keys typed in the panel do not reach the game');
- // Método has three options since the decoupling: no Nativo (it followed Better xCloud's menu).
+ // Método has three options: USM, CAS and RCAS.
  {const m=dialog.querySelector('input[data-bxif-key=sharpening]'),pick=i=>{m.value=String(i);m.dispatchEvent(new InputEvent('input'));};
   pick(2);check(api.settings.sharpening==='rcas'&&m.max==='2','Método offers USM, CAS and RCAS only');
   pick(0);check(api.settings.sharpening==='usm','Método back to USM');}

@@ -2,7 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
 
-// Our canvas player (src/player.js), which replaces Better xCloud's BaseCanvasPlayer/WebGL2Player.
+// Our canvas player (src/player.js).
 const source=()=>fs.readFileSync('src/player.js','utf8');
 // Loads src/player.js with a fake DOM: a <video> whose canvas sibling can be inserted and removed.
 function load(){

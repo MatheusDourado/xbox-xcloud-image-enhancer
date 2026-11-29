@@ -1,22 +1,22 @@
 # xCloud Enhanced para Android — v10.2.6
 
-App Android próprio (WebView) que abre o xCloud e injeta o userscript desta versão (Better xCloud 6.7.12 + tratamento de imagem **v10.2.6**). **Não é o app oficial do Better xCloud**: o app oficial é de código fechado (o repositório `redphx/better-xcloud-android` só tem o README), então não dá para modificá-lo.
+App Android próprio (WebView) que abre o `play.xbox.com` e injeta o userscript desta versão (`xcloud-enhanced.user.js`, tratamento de imagem **v10.2.6**). Não depende do Better xCloud nem é o app dele.
 
 ## Instalar
 
 1. Baixe `xcloud-imagefilter-10.2.6.apk` em [Releases](https://github.com/MatheusDourado/xbox-xcloud-image-enhancer/releases/latest) (gerado pela CI a partir do commit da versão).
 2. No celular, permita instalar apps da fonte usada (navegador ou gerenciador de arquivos) e instale.
 3. Abra **xCloud Enhanced** (ícone de nuvem com controle), faça login na conta Microsoft e entre num jogo.
-4. No menu do Better xCloud → **Vídeo**, mantenha o renderizador **WebGL2**. O painel **Tratamento de imagem** fica logo abaixo de Renderizador. Em **05 Indicadores e ferramentas**, ligue os indicadores no jogo: no celular eles ficam na faixa preta ao lado do vídeo.
+4. O painel **Tratamento de imagem** abre pelo botão redondo **xCloud Enhanced**. Em **05 Indicadores e ferramentas**, ligue os indicadores no jogo: no celular eles ficam na faixa preta ao lado do vídeo.
 
 Pode ser instalado junto com o app oficial: o pacote é outro (`com.imagefilter.xcloud`) e o login é separado.
 
 ## O que o app faz
 
-- Abre `https://www.xbox.com/play` em tela cheia, paisagem, tela sempre ligada, sem barras do sistema.
-- Injeta o userscript **antes dos scripts da página** (document-start), com as mesmas regras `@match`/`@exclude` do Tampermonkey, só no frame principal. Usa a API de document-start do Android System WebView (a mesma do `androidx.webkit`). Em WebView antigo sem esse recurso, avisa e injeta no início do carregamento.
+- Abre `https://play.xbox.com/` em tela cheia, paisagem, tela sempre ligada, sem barras do sistema.
+- Injeta o userscript **antes dos scripts da página** (document-start) em `www.xbox.com` e `play.xbox.com`, só no frame principal (na www ele só leva `/play` ao `play.xbox.com`). Usa a API de document-start do Android System WebView (a mesma do `androidx.webkit`). Em WebView antigo sem esse recurso, avisa e injeta no início do carregamento.
 - User-agent do Chrome Android (sem a marca de WebView, que o xCloud recusa).
-- **Stream em 1080p**: o xCloud escolhe a resolução pelo sistema informado e manda 720p para Android. Na primeira execução, o app ajusta a **Resolução alvo** do Better xCloud para **1080p (HQ)**, que se apresenta ao servidor como TV. Se você mudar essa opção, a sua escolha é mantida. Vale a partir da próxima sessão de jogo.
+- **Stream em 1080p**: o xCloud escolhe a resolução pelo sistema informado e manda 720p para Android. No painel, **Desempenho e rede → Resolução do stream** pede 1080p ao servidor, e **Impedir queda de resolução** segura o 1080p. Valem a partir do próximo jogo.
 - **Marcado como jogo** (Android Game Mode / HyperOS Game Turbo): adicione o app ao Game Turbo para manter CPU e GPU em desempenho. O downscaling e a troca de FPS pelo sistema ficam desligados.
 - O painel mostra se a decodificação é por hardware (MediaCodec) e o DT por quadro. No Android, ~5–15 ms é normal mesmo com hardware.
 - **Taxa da tela**: no painel, *Taxa da tela (app)* fixa 60/90/120 Hz (ou deixa o sistema decidir). A escolha fica salva no app. No Android 15+ o app também registra o voto de taxa de quadros do próprio WebView e desliga o aumento de taxa por toque. O sistema pode ignorar o pedido (o HyperOS já ignorou): o painel e o HUD avisam quando a tela segue a 90/120 Hz com o jogo a 60 FPS.

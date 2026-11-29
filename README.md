@@ -1,8 +1,8 @@
 # xCloud Enhanced
 
-Tratamento de imagem na GPU e stream em 1080p para o Xbox Cloud Gaming. Funciona no site antigo (`www.xbox.com/play`, sobre o [Better xCloud](https://github.com/redphx/better-xcloud) 6.7.12) e no site novo (`play.xbox.com`), no navegador com Tampermonkey e num app Android próprio.
+Tratamento de imagem na GPU e stream em 1080p para o Xbox Cloud Gaming. Roda no `play.xbox.com` (abrir `www.xbox.com/play` leva para lá), no navegador com Tampermonkey e num app Android próprio.
 
-Projeto **não oficial**, sem vínculo com a Microsoft nem com o Better xCloud.
+Projeto **não oficial**, sem vínculo com a Microsoft.
 
 **Versão atual: v10.2.6.** Veja [notas da v10.2.6](docs/release-v10.2.6.md) e baixe em [Releases](https://github.com/MatheusDourado/xbox-xcloud-image-enhancer/releases/latest).
 
@@ -26,21 +26,16 @@ Projeto **não oficial**, sem vínculo com a Microsoft nem com o Better xCloud.
 ### Android
 
 1. Baixe `xcloud-imagefilter-10.2.6.apk` em [Releases](https://github.com/MatheusDourado/xbox-xcloud-image-enhancer/releases/latest) e instale. O APK não vem da Play Store, então o Android vai pedir para permitir a instalação.
-2. Abra **xCloud Enhanced** (ícone de nuvem com controle). É um app WebView que abre o xCloud com os dois scripts já carregados.
+2. Abra **xCloud Enhanced** (ícone de nuvem com controle). É um app WebView que abre o play.xbox.com com o script já carregado.
 
 Detalhes em [android/README.md](android/README.md).
 
 ### Navegador (Tampermonkey)
 
-| Site | Script |
-| --- | --- |
-| `play.xbox.com` (site novo) | `xcloud-image-filter-play.user.js` |
-| `www.xbox.com/play` (site antigo) | `better-xcloud-image-filter.user.js` (já inclui o Better xCloud 6.7.12; desative outras cópias do Better xCloud) |
+Instale um único script: `xcloud-enhanced.user.js`. Se você tinha os dois scripts da v10.2.6 (`better-xcloud-image-filter.user.js` e `xcloud-image-filter-play.user.js`), exclua os dois no Tampermonkey antes.
 
-A Microsoft decide, a cada acesso, se `www.xbox.com/play` fica no site antigo ou redireciona para o novo. Instale os dois scripts.
-
-- **No site antigo**, o painel fica no menu do Better xCloud, em Vídeo → **Tratamento de imagem**. A resolução vem do Better xCloud: use **1080p** e ligue **Impedir queda de resolução**.
-- **No site novo**, o painel abre pelo botão **xCloud Enhanced**. A resolução e o anti-queda ficam em **Desempenho e rede** e valem a partir do próximo jogo.
+- O tratamento roda no `play.xbox.com`. Abrir `www.xbox.com/play` leva sempre ao `play.xbox.com` (página inicial).
+- O painel abre pelo botão **xCloud Enhanced**. A resolução e o anti-queda ficam em **Desempenho e rede** e valem a partir do próximo jogo.
 
 ## Configuração recomendada
 
@@ -99,8 +94,8 @@ tools/check.sh completo   # + testes de navegador (Playwright)
 
 O build precisa de Python 3.10+ (no macOS: `uv run -p 3.12 --no-project tools/build.py`). Guia para agentes de IA e esteira de desenvolvimento: [AGENTS.md](AGENTS.md). Índice da documentação: [docs/README.md](docs/README.md).
 
-- `src/`: motor (`restoration-engine.js`), adaptador (`image-filter.js`), painel, HUD, host e prelude do play.xbox.com (`src/play/`), shaders e WebGPU.
-- `tools/build.py` gera `better-xcloud-image-filter.user.js`, `xcloud-image-filter-play.user.js` e `output/restoration.bundle.js`.
+- `src/`: motor (`restoration-engine.js`), player de canvas (`player.js`), adaptador (`image-filter.js`), painel, HUD, host, prelude e redirecionamento da www (`src/play/`), shaders e WebGPU.
+- `tools/build.py` gera `xcloud-enhanced.user.js` e `output/restoration.bundle.js`.
 - `android/`: app WebView. O build está em [android/README.md](android/README.md).
 - **Player de teste:** com `python3 -m http.server 8765 --bind 127.0.0.1`, abra `http://127.0.0.1:8765/player/` para comparar os modos sobre um vídeo local com o mesmo motor. `tools/make-test-videos.py` gera vídeos de teste (precisa do FFmpeg com libx264).
 - **Testes no aparelho:** ferramentas e roteiro em `tools/device/` e em [docs/medicoes/poco-nfs-2026-11-09/scripts](docs/medicoes/poco-nfs-2026-11-09/scripts).
@@ -139,6 +134,6 @@ Prioridades em [docs/historico/proxima-build.md](docs/historico/proxima-build.md
 
 ## Fontes e licenças
 
-- Better xCloud: https://github.com/redphx/better-xcloud — MIT, redphx. A build do site antigo reutiliza a versão 6.7.12 (`script.js`, preservado).
+- Better xCloud: https://github.com/redphx/better-xcloud — MIT, redphx. O player de canvas (`src/player.js`) e o CAS/USM de referência (`src/shaders/cas.glsl`) foram reescritos a partir da versão 6.7.12. Até a v10.2.6 o script da www incluía o Better xCloud inteiro.
 - FSR 1: https://github.com/GPUOpen-Effects/FidelityFX-FSR — MIT, AMD. Fonte original em `src/vendor/ffx_fsr1.h`; port GLSL em `src/shaders/easu.glsl`, com a licença preservada.
 - libplacebo: https://github.com/haasn/libplacebo — referência conceitual do debanding; nenhum código foi copiado.

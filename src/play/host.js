@@ -101,7 +101,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
  // What the script sees, shown at the top of the panel: tells "not running" apart from "no stream found".
  function diagnosis() {
   const videos = [...document.getElementsByTagName('video')], webrtc = videos.filter(isStream).length;
-  const version = (globalThis.BxBuild?.version || '').split('imagefilter.')[1] || '?', lines = [t('Script ativo em {0} ({1} v{2}, sem Better xCloud)', location.hostname, NAME, version)];
+  const version = globalThis.BxBuild?.version || '?', lines = [t('Script ativo em {0} ({1} v{2})', location.hostname, NAME, version)];
   let state = 'waiting';
   if (player) {
    const s = api.status;

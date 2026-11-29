@@ -71,9 +71,9 @@ probe=r'''
  BxImageFilter.settings.processingMode='quality';player.updateFrame();check(player.gl.getError()===player.gl.NO_ERROR,'Quality processing mode remains valid');
  const qualityPixels=readPlayer();check(Math.abs(qualityPixels[(40*128+20)*4]-85)<=1,'Quality halo limiter preserves uniform region luminance');
  const menu=document.createElement('section');document.body.append(menu);BxImageFilter.panel.mount(menu);
- check(menu.querySelector('[data-bx-restoration="v10.2.6"]')&&!document.getElementById('bx-image-filter-panel'),'Controls mount inside supplied Better xCloud menu');
+ check(menu.querySelector('[data-bx-restoration="v10.2.6"]')&&!document.getElementById('bx-image-filter-panel'),'Controls mount inside the supplied container');
  const sleep=ms=>new Promise(r=>setTimeout(r,ms)),root=menu.querySelector('.bxif-panel');
- // Better xCloud's D-pad on a focused range: value = parseInt(value) + parseInt(step) * dir, then a non-bubbling 'input'.
+ // The D-pad on a focused range: value = parseInt(value) + parseInt(step) * dir, then a non-bubbling 'input'.
  const pad=(el,dir)=>{el.value=(parseInt(el.value)+parseInt(el.step)*dir).toString();el.dispatchEvent(new InputEvent('input'));};
  const choose=(el,index)=>{el.value=String(index);el.dispatchEvent(new InputEvent('input'));};
  for(const head of menu.querySelectorAll('.bxif-sec:not([data-open]) > .bxif-sec-head'))head.click();
@@ -114,14 +114,14 @@ probe=r'''
  {const sh=menu2.querySelector('input[data-bxif-key=sharpness]');sh.focus();const before=BxImageFilter.settings.sharpness;pad(sh,1);
   check(BxImageFilter.settings.sharpness===before+.5&&root.dataset.nav==='1'&&sh.getAttribute('aria-valuetext')===(before+.5).toFixed(1).replace('.',','),'Gamepad Right on Nitidez adds 0.5 (integer range step)');
   pad(sh,-1);check(BxImageFilter.settings.sharpness===before,'Gamepad Left on Nitidez subtracts 0.5');
-  // Better xCloud keeps firing 'input' at the clamp end; update() (which resets the GPU adaptation) runs once.
+  // A held D-pad keeps firing 'input' at the clamp end; update() (which resets the GPU adaptation) runs once.
   const orig=BxImageFilter.update;let calls=0;BxImageFilter.update=patch=>{calls++;return orig(patch);};
   sh.value='20';sh.dispatchEvent(new InputEvent('input'));pad(sh,1);
   const sp=menu2.querySelector('input[data-bxif-key=spatialMode]');choose(sp,1);pad(sp,1);await sleep(320);BxImageFilter.update=orig;
   check(calls===2&&BxImageFilter.settings.sharpness===10&&BxImageFilter.settings.spatialMode==='legacy'&&sp.value==='1','Repeated input at the max index calls update() once (slider and heavy choice)');
   choose(sp,0);sh.value=String(before*2);sh.dispatchEvent(new InputEvent('input'));sh.blur();await sleep(320);
   check(BxImageFilter.settings.spatialMode==='selective'&&BxImageFilter.settings.sharpness===before,'Choices and sliders restore their values');}
- // A on a choice cycles it (an untrusted click from Better xCloud); a tap on a segment selects it.
+ // A on a choice cycles it (an untrusted click); a tap on a segment selects it.
  {const mode=menu2.querySelector('input[data-bxif-key=mode]');mode.dispatchEvent(new MouseEvent('click',{bubbles:true}));
   check(BxImageFilter.settings.mode==='original'&&mode.value==='0','A cycles a choice to its next option');
   mode.closest('.bxif-seg').querySelector('.bxif-seg-opt[data-i="2"]').click();check(BxImageFilter.settings.mode==='filtered','Tapping a segment selects it');}
@@ -136,7 +136,7 @@ probe=r'''
   check(BxImageFilter.settings.fluidity==='off'&&capture.disabled,'Captura is disabled while Fluidez is off');
   choose(fluidity,1);check(BxImageFilter.settings.fluidity==='balanced'&&capture.disabled===!BxImageFilter.directSupported(),'Captura follows Fluidez');
   choose(fluidity,0);await sleep(320);check(BxImageFilter.settings.fluidity==='off'&&capture.disabled,'Fluidez off disables Captura again');}
- // No horizontal scroll at Better xCloud's 430 px content width.
+ // No horizontal scroll at a 430 px content width (the host dialog is at most 440 px).
  {menu2.style.width='430px';await sleep(50);check(root.scrollWidth<=root.clientWidth&&root.getBoundingClientRect().width<=430,'Panel fits 430 px without horizontal scroll ('+root.scrollWidth+')');menu2.style.width='';}
  // Live decoder line from a simulated WebRTC connection (two snapshots 2 s apart: 60 frames, 0.6 s decode).
  {let n=0;window.STATES={currentStream:{peerConnection:{getStats:async()=>{n++;return new Map([['v',{type:'inbound-rtp',kind:'video',framesDecoded:100+60*n,totalDecodeTime:.6*n,jitterBufferDelay:.9*n,jitterBufferEmittedCount:60*n,framesPerSecond:30,codecId:'c',powerEfficientDecoder:true,decoderImplementation:'MediaCodec'}],['c',{mimeType:'video/H264',sdpFmtpLine:'profile-level-id=640c1f'}],['p',{type:'candidate-pair',nominated:true,state:'succeeded',currentRoundTripTime:.042}]]);}}}};
@@ -177,7 +177,7 @@ probe=r'''
   check(!player.bxTiming.pacer&&!Object.keys(player.bxEngine.targets).some(n=>n.startsWith('paced')),'Turning Fluidez off releases its textures and loop');
   const copyButton=[...menu2.querySelectorAll('button')].find(b=>b.textContent==='Copiar configuração');copyButton.click();await new Promise(r=>setTimeout(r,200));
   const exported=JSON.parse(menu2.querySelector('textarea').value);
-  check(exported.treatment&&'smoothing' in exported.treatment&&!('betterXcloud' in exported)&&exported.build==='6.7.12-imagefilter.10.2.6','Copy configuration exports the treatment, without Better xCloud settings');
+  check(exported.treatment&&'smoothing' in exported.treatment&&!('betterXcloud' in exported)&&exported.build==='10.2.6','Copy configuration exports the treatment settings');
   check(exported.status.neural==='off'&&['gpu','cadence'].includes(exported.status.measurement),'Copy configuration carries the neural state and the measurement kind');
   check(!menu2.querySelector('[aria-label="Codec (teste)"]')&&!menu2.querySelector('[data-bxif-key=refreshRate]'),'No codec test; refresh-rate control only inside the Android app');
   delete window.STATES;}
@@ -215,7 +215,7 @@ probe=r'''
   check(!hud.hasAttribute('data-show')&&getComputedStyle(hud).display==='none','HUD hides when the stream stops');
   choose(menu2.querySelector('input[data-bxif-key=hudPosition]'),0);choose(menu2.querySelector('input[data-bxif-key=hud]'),0);
   check(!document.querySelector('.bxif-hud')&&BxImageFilter.hud.timers()===0&&BxImageFilter.settings.hud==='off','HUD off removes it and its timers');}
- // The panel runs only while visible and leaves nothing behind once Better xCloud removes it.
+ // The panel runs only while visible and leaves nothing behind once it is removed.
  {menu2.scrollIntoView();await sleep(600);check(BxImageFilter.panelOpen===true&&BxImageFilter.panel.timers()===1,'Visible panel refreshes on one timer and enables telemetry');
   // A dialog hidden with display:none stops the refresh; showing it again resumes.
   menu2.style.display='none';await sleep(700);check(BxImageFilter.panel.timers()===0&&BxImageFilter.panelOpen===false,'Hidden dialog stops the panel refresh');

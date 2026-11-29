@@ -127,7 +127,7 @@ test('neural restoration is opt-in, bounded and degraded right after AA',()=>{
  for(let i=0;i<90;i++)p.sample(20);assert.equal(p.neuralAllowed,false);assert.equal(p.debandScale,1);
 });
 
-test('decoder summary reports DT like Better xCloud and the decoder kind when exposed',()=>{
+test('decoder summary reports DT per decoded frame and the decoder kind when exposed',()=>{
  const a=api();
  const d=a.decoderSummary({framesDecoded:100,totalDecodeTime:1},{framesDecoded:160,totalDecodeTime:1.6,powerEfficientDecoder:true,decoderImplementation:'ExternalDecoder (MediaCodecVideoDecoder)'});
  assert.equal(d.kind,'hardware');assert.ok(Math.abs(d.dtMs-10)<1e-9);assert.match(d.implementation,/MediaCodec/);
@@ -619,6 +619,6 @@ test('WebGPU in-flight frames stop counting after 250 ms without a queue answer'
  const busy=()=>G.prototype.busy.call(fake),track=()=>G.prototype.track.call(fake);
  track();clock.t=10;track();assert.equal(busy(),true);clock.t=240;assert.equal(busy(),true);clock.t=261;assert.equal(busy(),false,'stuck waits expire');
  fake.flights=[];assert.equal(busy(),false);});
-// Decoupling: 'native' followed the Better xCloud menu; on play.xbox.com it resolved to the default 'cas'.
+// The removed 'native' option resolved to the saved processing, 'cas' by default.
 test('Nativo sharpening migrates to CAS',()=>{const a=api();
  assert.equal(a.normalize({sharpening:'native'}).sharpening,'cas');assert.equal(a.normalize({sharpening:'usm'}).sharpening,'usm');});

@@ -1,5 +1,7 @@
 # play.xbox.com: estudo e suporte experimental
 
+> **Atualização de 2026-11-29 (desvinculação do Better xCloud):** há um único userscript, `xcloud-enhanced.user.js`. Ele trata só o `play.xbox.com`; em `www.xbox.com`, abrir `/play` leva ao `play.xbox.com` (`src/play/redirect.js`). O player de canvas é nosso (`src/player.js`), o CAS/USM de referência está em `src/shaders/cas.glsl` e `script.js` saiu do build. O APK abre em `https://play.xbox.com/` e injeta só esse script. Design: `docs/superpowers/specs/2026-11-29-desvincular-better-xcloud-design.md`. O texto abaixo é o estudo original, com os nomes de arquivo atualizados onde mudaram.
+
 Estudo de 2026-11-07, feito sem login. A Microsoft passou a levar contas do `www.xbox.com/<locale>/play` para o novo `play.xbox.com`. O Better xCloud 6.7.x só roda no site antigo.
 
 ## 1. Better xCloud upstream
@@ -8,7 +10,7 @@ Estudo de 2026-11-07, feito sem login. A Microsoft passou a levar contas do `www
 - **Branch `play.xbox.com`** em `redphx/better-xcloud`: tem só o commit inicial (2026-02-12), sem código.
 - **`scripts/opt-out-play-xbox-com.user.js`**: script novo do autor, @match `https://play.xbox.com/*`. Ele para a página e vai para `https://play.xbox.com/migration/clear?…returnUrl=https://www.xbox.com/play`. Sem login, `GET /migration/clear?returnUrl=https://www.xbox.com/play` responde `302` para `https://www.xbox.com/play`. O mesmo opt-out existe na interface: foto do perfil > Exit preview.
 
-Não há versão do Better xCloud para o site novo. Por isso `script.js` continua na 6.7.12 e o caminho seguido foi o item 2 abaixo.
+Não há versão do Better xCloud para o site novo. O caminho seguido foi o item 2 abaixo.
 
 ## 2. O site novo, sem login
 
@@ -31,11 +33,11 @@ Build observado: `hotfix-1.0.2611.0612`, gerado em 2026-11-06T23:46Z.
 
 ## 3. O que foi implementado
 
-### Userscript `xcloud-image-filter-play.user.js`
+### Userscript `xcloud-enhanced.user.js`
 
-É gerado por `tools/build.py`. Usa @match `https://play.xbox.com/*`, `@run-at document-start` e `@noframes`.
+É gerado por `tools/build.py`. Usa @match `https://play.xbox.com/*` e `https://www.xbox.com/*` (só para o redirecionamento), `@run-at document-start` e `@noframes`.
 
-- **`src/play/prelude.js`**: stubs mínimos de `BxLogger` e `getStreamPref`. Também envolve `RTCPeerConnection` em document-start (subclasse) para registrar a conexão que recebe vídeo. Isso alimenta telemetria, Suavização e adaptação à compressão.
+- **`src/play/prelude.js`**: envolve `RTCPeerConnection` em document-start (subclasse) para registrar a conexão que recebe vídeo. Isso alimenta telemetria, Suavização e adaptação à compressão.
 - **Resolução do stream e Impedir queda de resolução** (também em `src/play/prelude.js`, instalados em document-start; ajustes `streamResolution` e `preventDrops` em "Desempenho e rede"; medição de 2026-11-09 no Poco F7, `docs/medicoes/poco-nfs-2026-11-09`):
   - O site novo se anuncia `osName: android` com o tamanho da janela (807×394 no Poco), e o servidor manda 720p H.264 Baseline 3.1. O `fetch` envolvido reescreve o `POST .../v5/sessions/cloud/play`: `settings.osName` e o cabeçalho `x-ms-device-info` (`dev.os` windows 22631.2715 desktop, tela 1920×1080). Com isso o servidor mandou 1080p H.264 Main 4.2. Mesmo mapeamento do Better xCloud: `1080p` → `windows`, `1080p-hq` → `tizen` (este não foi medido aqui).
   - **1440p (experimental, v10.2)**: `streamResolution: '1440p'` declara `tizen` e tela 2560×1440 no `POST`, e o `RTCDataChannel.prototype.send` envolvido reescreve o que o site envia, como fazem clientes nativos ([xCloudNative](https://github.com/Ricardex742/xCloudNative), MIT, `ChannelHandshake.kt`): na mensagem `/streaming/characteristics/dimensionschanged` do canal `message`, `preferredWidth/Height` e a área segura viram 2560×1440 com `supportsCustomResolution: true`; no canal `control`, `userRequestedResolutionUpdate` sai com `resolutionAlias: "1440"`. Se o site não enviar esse pedido, o prelude envia um depois das dimensões, uma vez por canal `control`. `status.stream.qhd` (`{dimensions, alias: 'site' | 'own' | null}`) diz o que foi reescrito na última sessão. O servidor escolhe o stream: nenhuma fonte prova que ele entrega mais que 1080p a este cliente, e isso ainda não foi medido no aparelho. A resolução recebida aparece no HUD e em `status.net.height`.
@@ -43,23 +45,23 @@ Build observado: `hotfix-1.0.2611.0612`, gerado em 2026-11-06T23:46Z.
   - A telemetria do script (`status.net.decodeMs`, `decodeMs` da medição) usa o `getStats` nativo guardado pelo prelude e continua vendo o tempo real. Com o limite agindo, o painel mostra o aviso "Impedir queda de resolução ativo" e `status.stream.capActive` fica `true`.
   - **Depende do comportamento atual do site**: o caminho `/sessions/cloud/play`, o formato do corpo e do `x-ms-device-info` e o cálculo do `WebRtcStreamV1` a partir do `getStats`. Um build novo do site pode ignorar ou mudar isso sem aviso. Os dois ajustes são lidos quando o jogo começa: mudar exige sair e entrar no jogo.
   - Custo: em 1080p a decodificação e a latência no aparelho sobem (achados 7 e 9 da medição). Se o vídeo atrasar ou travar, volte a Resolução do stream para Auto ou desligue Impedir queda de resolução.
-- **Classes do upstream**: `BaseStreamPlayer`, `BaseCanvasPlayer` e `WebGL2Player` saem de `script.js` sem alteração (MIT). Assim `image-filter.js`, `panel.js` e `hud.js` rodam como estão.
+- **Player de canvas**: `BaseCanvasPlayer` e `WebGL2Player` em `src/player.js`, reescritos a partir dos do Better xCloud 6.7.12 (MIT). O programa próprio do player só copia o vídeo (fallback sem tratamento).
 - **`src/play/host.js`**:
   - **Detecção**: procura um `<video>` com `srcObject` que tenha trilha de vídeo `live`. Procura primeiro em `[data-testid=media-container]` e, se não achar, em qualquer `<video>`. Trailers e vídeos de destaque usam `src` e ficam de fora.
   - **Canvas**: cria um `WebGL2Player` com o canvas logo depois do vídeo, posicionado sobre ele com `pointer-events: none`. O vídeo fica com `opacity: 0`, não `display: none`, para que foco, teclado e ponteiro continuem indo para o elemento do site.
   - **Fim e reconexão**: acompanha o fim do stream e a troca de `<video>` (verificação a cada 1 s e em mutações do DOM) e remove o canvas.
   - **Painel**: o botão redondo **xCloud Enhanced** (ícone de nuvem com controle) fica sempre visível em `play.xbox.com`. Assim dá para ver que o script está rodando, já que o site novo não tem os ícones do Better xCloud. Sem posição salva, ele fica no canto inferior direito na navegação e na borda direita, a ~35% da altura, durante o jogo. Nunca fica nos 64 px do topo, onde estão o botão Xbox (menu do stream) e o cabeçalho do site. Dá para arrastá-lo (toque ou mouse; mover menos de 8 px conta como toque) e, ao soltar, ele encosta na borda lateral mais próxima, dentro da área segura. A posição fica salva (`localStorage`, `BxImageFilter.play.widget.v1`) e se ajusta ao girar a tela. Durante o jogo, some após 4 s sem ponteiro. **Alt+Shift+F** também abre o painel. As teclas digitadas no painel não chegam ao jogo. Esc fecha o painel, assim como um toque fora dele (o toque não chega ao jogo).
   - **Diagnóstico**: o topo do painel diz o que o script vê: "Nenhum jogo em andamento" (com a contagem de vídeos), "Stream encontrado" ou "Tratamento ligado ao vídeo do jogo", com a resolução. Se a hidratação do React remover o botão, ele é recolocado em até 1 s.
-- **`www.xbox.com/*/play` não muda**: `better-xcloud-image-filter.user.js` só muda no fingerprint `sourceSha256` do `BxBuild`, porque `src/play/` entra no hash.
+- **`www.xbox.com/*/play`**: o mesmo script só redireciona para `https://play.xbox.com/` (também na navegação interna do site). O tratamento não roda na www.
 
 ### App Android
 
-- **Assets**: `android/build.sh` copia o novo script como asset `play.js`.
+- **Assets**: `android/build.sh` copia `xcloud-enhanced.user.js` como asset `enhanced.js`.
 - **`MainActivity`**:
-  - Registra um segundo document-start só para a origem `https://play.xbox.com`. O wrapper `wrapPlay()` exige o frame do topo, hostname `play.xbox.com` e execução única por documento.
+  - Registra um único document-start para `https://www.xbox.com` e `https://play.xbox.com`. O wrapper `wrap()` exige o frame do topo, um desses hostnames e execução única por documento.
   - A injeção tardia (`onPageStarted`, para WebView sem document-start) também cobre `play.xbox.com`.
   - `fromXbox()` aceita `play.xbox.com`, para que copiar configuração e salvar medição funcionem lá.
-- **Sem mudança**: `START_URL`, o wrapper e a injeção em `www.xbox.com`.
+- `START_URL` é `https://play.xbox.com/`.
 
 ### CI
 
@@ -106,7 +108,7 @@ Nada abaixo dá para verificar sem conta:
 ### Roteiro de teste para o Matheus (Windows/Chrome + Tampermonkey)
 
 1. Os ícones do Better xCloud não aparecem no site novo, e isso é esperado: o Better xCloud não roda nele. O que indica que o script novo está ativo é o botão redondo **xCloud Enhanced** no canto inferior direito.
-2. No Tampermonkey, crie um script novo e cole todo o conteúdo de `xcloud-image-filter-play.user.js`. Salve. O script do site antigo pode continuar instalado: ele não roda em `play.xbox.com`.
+2. No Tampermonkey, exclua os scripts da v10.2.6 (`better-xcloud-image-filter.user.js` e `xcloud-image-filter-play.user.js`), crie um script novo e cole todo o conteúdo de `xcloud-enhanced.user.js`. Salve.
 3. Abra `https://play.xbox.com`. O botão **xCloud Enhanced** deve aparecer já na home; abra-o e confira se o topo diz "Script ativo em play.xbox.com".
 4. Entre num jogo na nuvem e espere a imagem aparecer. O botão sobe para a borda direita, a ~35% da altura (se não tiver sido arrastado antes), sem cobrir o botão Xbox do site.
 5. No console (F12), confira:

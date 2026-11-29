@@ -88,7 +88,7 @@ PREVIEW = r'''
   open(list){for(const s of document.querySelectorAll('.bxif-sec')){const want=list.includes(s.dataset.sec),is=s.hasAttribute('data-open');if(want!==is)s.querySelector('.bxif-sec-head').click();}},
   dialog(show){api.playHost.toggle(show);},
   gamepadFocus(sel){document.documentElement.dataset.activeInput='gamepad';const el=document.querySelector(sel);el.focus({preventScroll:true});return !!el;},
-  // The D-pad rule on a focused range (inherited from Better xCloud's menu).
+  // The D-pad rule on a focused range.
   pad(dir){const r=document.activeElement;r.value=(parseInt(r.value)+parseInt(r.step)*dir).toString();r.dispatchEvent(new InputEvent('input'));},
  };
  window.addEventListener('resize',drawGame);

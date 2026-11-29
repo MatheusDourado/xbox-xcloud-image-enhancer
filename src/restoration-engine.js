@@ -14,7 +14,7 @@
     if([0,3,6,10].includes(value.gpuBudget))result.gpuBudget=value.gpuBudget;
     if(['original','cas','filtered'].includes(value.mode))result.mode=value.mode;
     if(['usm','cas','rcas'].includes(value.sharpening))result.sharpening=value.sharpening;
-    // 'native' followed Better xCloud's menu; without the menu it applied the saved processing (CAS by default).
+    // The removed 'native' option applied the saved processing (CAS by default): saved values keep that method.
     else if(value.sharpening==='native')result.sharpening=value.processing==='usm'?'usm':'cas';
     if(['easu','sgsr'].includes(value.scaler))result.scaler=value.scaler;
     if(['auto','webgl2','webgpu'].includes(value.renderer))result.renderer=value.renderer;
@@ -124,7 +124,7 @@
     if(this.over>=30){this.degrade();this.over=0;}
   }};}
   // Reference for the cadence adaptation without GPU timers: the frames the decoder delivers right now,
-  // under Better xCloud's FPS limit. It follows the game (about 60 FPS in menus, 30 in a match) and falls
+  // under the player's FPS limit. It follows the game (about 60 FPS in menus, 30 in a match) and falls
   // with the network, so a stream problem never reads as GPU overload. Under 10 FPS it is a stall: no reference.
   function liveCadence(received,limit){if(!Number.isFinite(received)||received<10)return null;return limit>0?Math.min(received,limit):received;}
   // Fraction of the live rate the frames shown must stay above, per path and target rate (Spec 3 item 6).
@@ -270,7 +270,7 @@
       const codec=stats.get(item.codecId);row.codec=codec?{mimeType:codec.mimeType,sdpFmtpLine:codec.sdpFmtpLine,h264Profile:h264Profile(codec.sdpFmtpLine)}:null;result.rtc.push(row);
     });}catch{result.rtcUnavailable=true;}return result;
   }
-  // Decoder summary from two inbound-rtp video snapshots: DT as in Better xCloud's stats bar
+  // Decoder summary from two inbound-rtp video snapshots: DT = Δ totalDecodeTime / Δ framesDecoded
   // (decode time per frame) plus hardware/software when the browser exposes it. Chrome may hide
   // decoderImplementation/powerEfficientDecoder for privacy; then the kind is 'unknown'.
   // H.264 profile from profile-level-id (first byte, profile_idc): 42 Baseline, 4d Main, 64 High.
@@ -278,7 +278,7 @@
     const id=/profile-level-id=([0-9a-f]{2})/i.exec(fmtp||'')?.[1]?.toLowerCase();
     return {'42':'Baseline','4d':'Main','58':'Extended','64':'High'}[id]||null;
   }
-  // Video pipeline summary from two inbound-rtp snapshots: DT as in Better xCloud's stats bar
+  // Video pipeline summary from two inbound-rtp snapshots: DT = Δ totalDecodeTime / Δ framesDecoded
   // (decode time per frame), jitter buffer delay per emitted frame, received FPS, plus
   // hardware/software when the browser exposes it (Chrome may hide it; then 'unknown').
   function decoderSummary(previous,current){

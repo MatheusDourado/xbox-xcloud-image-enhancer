@@ -1,5 +1,4 @@
-// www.xbox.com/play → play.xbox.com. The treatment runs only on play.xbox.com (Matheus prefers it, and the old
-// site would need Better xCloud); on www.xbox.com this is all the userscript does. The site is a SPA, so in-site
+// www.xbox.com/play → play.xbox.com. The treatment runs only on play.xbox.com (the site Matheus uses); on www.xbox.com this is all the userscript does. The site is a SPA, so in-site
 // navigation to /play (history API, back/forward) is followed too. Goes to play.xbox.com's home: www game links
 // have no verified play.xbox.com equivalent.
 var BxRedirect = (() => {

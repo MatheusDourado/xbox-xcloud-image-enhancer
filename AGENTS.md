@@ -4,15 +4,14 @@ Guia para agentes de IA (Claude Code, Codex e outros). Curto de propósito: só 
 
 ## O projeto
 
-Tratamento de imagem na GPU (WebGL2, WebGPU opcional) e stream 1080p para o Xbox Cloud Gaming. Entregas: dois userscripts (Tampermonkey) e um APK Android (WebView que injeta os scripts). Aparelho de referência: Poco F7 (Snapdragon 8s Gen 4, Adreno 825). Versão atual: ver `src/panel.js` (`VERSION`).
+Tratamento de imagem na GPU (WebGL2, WebGPU opcional) e stream 1080p para o Xbox Cloud Gaming. Entregas: um userscript (Tampermonkey) e um APK Android (WebView que injeta o mesmo script). O tratamento roda no play.xbox.com; a www.xbox.com/play redireciona para lá. Aparelho de referência: Poco F7 (Snapdragon 8s Gen 4, Adreno 825). Versão atual: ver `src/panel.js` (`VERSION`).
 
 ## Mapa
 
 | Caminho | O que é |
 | --- | --- |
-| `src/` | código-fonte do motor, painel, HUD, i18n, `play/` (play.xbox.com), `shaders/` (GLSL), `webgpu/` (WGSL), `nn/restore.json` (pesos) |
-| `script.js` | Better xCloud 6.7.12 original, base que o build modifica. **Nunca editar.** |
-| `tools/build.py` | gera os 3 arquivos gerados abaixo |
+| `src/` | código-fonte do motor, player de canvas (`player.js`), painel, HUD, i18n, `play/` (host, prelude e redirecionamento da www), `shaders/` (GLSL), `webgpu/` (WGSL), `nn/restore.json` (pesos) |
+| `tools/build.py` | gera os 2 arquivos gerados abaixo |
 | `tools/check.sh` | todas as verificações (skill `verificar`, hook de parada e CI) |
 | `tools/run-browser-tests.py` + `*-harness.py` | suítes Playwright (WebGL, DOM, pixels, WebGPU) |
 | `tools/ui-preview.py`, `tools/make-test-videos.py` | prévia da UI; vídeos para o `player/` |
@@ -22,7 +21,7 @@ Tratamento de imagem na GPU (WebGL2, WebGPU opcional) e stream 1080p para o Xbox
 | `tools/device/`, `tools/eval/`, `tools/nn/` | ferramentas de medição e pesquisa de specs já concluídas. Arquivo: rodam, mas não são mantidas nem lintadas. `tools/nn/train.py` regenera `src/nn/restore.json`. |
 | `docs/` | só o que vale hoje; `docs/historico/` = versões anteriores; `docs/pesquisa/` = pesquisas ativas |
 
-**Arquivos gerados** (commitados; o CI falha se não baterem com o build): `better-xcloud-image-filter.user.js`, `xcloud-image-filter-play.user.js`, `output/restoration.bundle.js`. Nunca editar à mão: mude `src/` e rode o build. O guardião bloqueia a edição.
+**Arquivos gerados** (commitados; o CI falha se não baterem com o build): `xcloud-enhanced.user.js`, `output/restoration.bundle.js`. Nunca editar à mão: mude `src/` e rode o build. O guardião bloqueia a edição.
 
 ## Comandos
 
@@ -54,7 +53,7 @@ Abra o arquivo inteiro só quando a mudança pedir. **Toda função nova ou alte
 
 ## Guardiões (`.claude/settings.json`, `.claude/hooks/`)
 
-- Bloqueados: push com `--force`/`-f`/`+ref`, push para `main` (ou a partir dela), `git reset --hard`, `git clean -f`, descartar o worktree inteiro (`git checkout -- .`, `git restore .`), `rm -rf`, editar os gerados e `script.js`.
+- Bloqueados: push com `--force`/`-f`/`+ref`, push para `main` (ou a partir dela), `git reset --hard`, `git clean -f`, descartar o worktree inteiro (`git checkout -- .`, `git restore .`), `rm -rf`, editar os gerados.
 - Pedem confirmação do usuário: push de tag `v*`, `gh release`, `gh pr merge`.
 - Hook de parada: se houve mudança de código, a sessão não encerra com `tools/check.sh rapido` falhando.
 - Bloqueio é para parar e repensar, não para contornar. Se a ação for mesmo necessária, peça ao usuário.

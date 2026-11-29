@@ -287,13 +287,13 @@
   "en": "DIAGNOSTIC",
   "es": "DIAGNÓSTICO"
  },
- "Declara Tizen (TV), como o 1080p (HQ) do Better xCloud. Não medido neste site.": {
-  "en": "Tells the server Tizen (TV), like Better xCloud's 1080p (HQ). Not measured on this site.",
-  "es": "Declara Tizen (TV), como el 1080p (HQ) de Better xCloud. No medido en este sitio."
+ "Declara Tizen (TV) ao servidor. Não medido neste site.": {
+  "en": "Tells the server Tizen (TV). Not measured on this site.",
+  "es": "Declara Tizen (TV) al servidor. No medido en este sitio."
  },
- "Declara Windows e tela 1920×1080 ao servidor, como o Better xCloud: 1080p H.264 Main. Mais decodificação e latência no celular.": {
-  "en": "Tells the server Windows and a 1920×1080 screen, like Better xCloud: 1080p H.264 Main. More decoding and latency on phones.",
-  "es": "Declara Windows y pantalla 1920×1080 al servidor, como Better xCloud: 1080p H.264 Main. Más decodificación y latencia en el móvil."
+ "Declara Windows e tela 1920×1080 ao servidor: 1080p H.264 Main. Mais decodificação e latência no celular.": {
+  "en": "Tells the server Windows and a 1920×1080 screen: 1080p H.264 Main. More decoding and latency on phones.",
+  "es": "Declara Windows y pantalla 1920×1080 al servidor: 1080p H.264 Main. Más decodificación y latencia en el móvil."
  },
  "Decodificador (1 s):": {
   "en": "Decoder (1 s):",
@@ -1003,9 +1003,9 @@
   "en": "Output reduced to {0} to preserve smoothness",
   "es": "Salida reducida a {0} para preservar la fluidez"
  },
- "Script ativo em {0} ({1} v{2}, sem Better xCloud)": {
-  "en": "Script active on {0} ({1} v{2}, without Better xCloud)",
-  "es": "Script activo en {0} ({1} v{2}, sin Better xCloud)"
+ "Script ativo em {0} ({1} v{2})": {
+  "en": "Script active on {0} ({1} v{2})",
+  "es": "Script activo en {0} ({1} v{2})"
  },
  "Seletiva": {
   "en": "Selective",

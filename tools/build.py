@@ -35,7 +35,7 @@ for expression in ['e + (e - gaussianBlur) * sharpenFactor / 3.0','mix(e, outCol
 shaders['casFiltered']=filtered
 inputs=[Path('tools/build.py'),Path('tools/nn_glsl.py'),*sorted(Path('src').rglob('*.*'))]
 fingerprint=hashlib.sha256(b''.join(p.as_posix().encode()+b'\0'+p.read_bytes() for p in inputs if p.is_file())).hexdigest()
-build='globalThis.BxBuild='+json.dumps({'version':'6.7.12-imagefilter.10.2.6','sourceSha256':fingerprint})+';\n'
+build='globalThis.BxBuild='+json.dumps({'version':'10.2.6','sourceSha256':fingerprint})+';\n'
 # UI translations (src/i18n.js) come first: every module below reads BxI18n.
 # WebGPU renderer (Spec 4): the WGSL ports, prelude included, and the engine that draws them.
 wgsl={p.stem:p.read_text(encoding='utf-8') for p in sorted(Path('src/webgpu').glob('*.wgsl'))}

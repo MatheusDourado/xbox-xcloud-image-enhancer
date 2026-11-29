@@ -5,7 +5,7 @@ on:
     branches: [main, 'claude/**']
     # Tag v* publica a release (filtro de paths não vale para tags). Hífen na tag = pré-lançamento.
     tags: ['v*']
-    paths: ['src/**', 'tools/**', 'tests/**', 'android/**', 'script.js', 'player/**', 'biome.json', 'ruff.toml', '.github/workflows/build-release.yml']
+    paths: ['src/**', 'tools/**', 'tests/**', 'android/**', 'player/**', 'biome.json', 'ruff.toml', '.github/workflows/build-release.yml']
   # Every PR gets the same checks before merge; the release step below only runs for tags/dispatch.
   pull_request:
   workflow_dispatch:
