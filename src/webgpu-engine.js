@@ -8,8 +8,8 @@
   const t=globalThis.BxI18n?.t||((s,...a)=>s.replace(/\{(\d)\}/g,(m,i)=>a[i]??m));
   // Field order of each WGSL uniform struct (all f32; padded to 16 bytes).
   const PACK={
-    // Strengths: cleanup, deband, chroma, detail, antialias, then taps, quantize and selective.
-    spatial:u=>[u.cleanup,u.deband,u.chroma,u.detail,u.antialias,u.debandTaps,u.quantize?1:0,u.selective?1:0],
+    // Strengths: cleanup, deband, chroma, detail, antialias, then taps, quantize, selective and the fused temporal strength.
+    spatial:u=>[u.cleanup,u.deband,u.chroma,u.detail,u.antialias,u.debandTaps,u.quantize?1:0,u.selective?1:0,u.temporal||0,0,0,0],
     // Params: output size.
     easu:(u,w,h)=>[w,h,0,0],
     // Params: resolution, strengths, color finish, halo limiter and flags (filterId, quality, luma, diagnostic).
@@ -30,10 +30,12 @@
   function spatialConstants(p){const b=v=>v?1:0;return {FIXED:1,CLEANUP:b(p.cleanup),DEBAND:b(p.deband),CHROMA:b(p.chroma),DETAIL:b(p.detail),ANTIALIAS:b(p.antialias),TAPS:p.taps,QUANTIZE:b(p.quantize),SELECTIVE:b(p.selective)};}
   // WGSL files of each module after common.wgsl: the spatial filters are one function (spatial.wgsl) with a
   // fragment entry (texture source) and a compute entry (workgroup tile of the imported frame).
-  // temporal reads the history too: multi.wgsl declares bindings 3-6 of the 'multi' layout.
-  const PARTS={spatial:['spatial','spatial-fs'],spatialCompute:['spatial','spatial-cs'],temporal:['multi','temporal']};
+  // temporal and the spatial pass with fused Estabilidade (spatialTemporal) read the history too: multi.wgsl declares
+  // bindings 3-6 of the 'multi' layout.
+  const PARTS={spatial:['spatial','spatial-fs'],spatialCompute:['spatial','spatial-cs'],spatialTemporal:['multi','spatial','spatial-tfs'],temporal:['multi','temporal']};
   // Pipelines of the temporal path, [pass, layout kind, target format], built on first use (temporalReady).
-  const TEMPORAL=[['temporal','multi','rgba16float'],
+  // The generic fused spatial pipeline (spatialTemporal, FIXED 0) is the one drawn until its variant compiles.
+  const TEMPORAL=[['temporal','multi','rgba16float'],['spatialTemporal','multi','rgba16float',{FIXED:0}],
     ['antialias','tex','rgba8unorm'],['antialias','tex','rgba16float'],['copy','tex','rgba16float']];
   // WGSL source of a module: common.wgsl plus its parts, with source type and LOAD/SAMPLE for kind ext or tex.
   function wgsl(name,kind,format){let code=[globalThis.BxWgsl.common,...(PARTS[name]||[name]).map(p=>globalThis.BxWgsl[p])].join('\n');const ext=kind==='ext';
@@ -107,7 +109,8 @@
     ready(name,kind,format,constants={}){const key=this.pipelineKey(name,kind,format,constants);const p=this.pipelines.get(key);if(p)return p;
       if(!this.failedVariants.has(key))this.build(name,kind,format,constants).catch(e=>console.warn('[BxWebGPU] pipeline failed',key,e));return null;}
     // Spatial pipeline for these uniforms: the compiled variant once ready, the generic one meanwhile (generic: true).
-    spatialPipeline(u,format){const c=spatialConstants(R.spatialProfile(u,'highp')),p=this.ready('spatial','tex',format,c);return {pipeline:p||this.ready('spatial','tex',format,{FIXED:0}),variant:c,generic:!p};}
+    // With u.temporal the fused Estabilidade entry (spatial-tfs.wgsl, 'multi' layout with the history).
+    spatialPipeline(u,format){const c=spatialConstants(R.spatialProfile(u,'highp')),[n,k]=u.temporal>0?['spatialTemporal','multi']:['spatial','tex'],p=this.ready(n,k,format,c);return {pipeline:p||this.ready(n,k,format,{FIXED:0}),variant:c,generic:!p};}
     // Pipelines of the default frame and, with options.settings, the spatial variant those settings use (audit F8).
     async warm(){const f=['rgba8unorm','rgba16float'],out=this.format,d=R.defaults,jobs=[];
       jobs.push(this.build('copy','ext','rgba8unorm'),this.build('copy','tex','rgba8unorm'),this.build('copy','tex',out));
@@ -140,7 +143,7 @@
       for(let i=1;i<=4;i++)entries.push({binding:i+2,resource:views[i]||views[0]});return this.device.createBindGroup({layout:this.layouts.multi,entries});}
     // Whether every temporal pipeline is compiled; the first call starts their builds (audit 10.2.4: until then the
     // frames that need them stay in WebGL2, so none is lost while they compile).
-    temporalReady(){let ok=true;for(const [name,kind,format] of TEMPORAL)if(!this.ready(name,kind,format))ok=false;return ok;}
+    temporalReady(){let ok=true;for(const [name,kind,format,constants] of TEMPORAL)if(!this.ready(name,kind,format,constants))ok=false;return ok;}
     // Records one full-screen pass. ts: {begin,end} query indices of the frame's first or last pass.
     pass(encoder,pipeline,group,view,ts){const d={colorAttachments:[{view,loadOp:'clear',storeOp:'store',clearValue:[0,0,0,1]}]};
       if(ts&&(ts.begin!=null||ts.end!=null)){d.timestampWrites={querySet:this.querySet};if(ts.begin!=null)d.timestampWrites.beginningOfPassWriteIndex=ts.begin;if(ts.end!=null)d.timestampWrites.endOfPassWriteIndex=ts.end;}
@@ -210,17 +213,23 @@
         // A decoded frame with spatial filters: the fused compute pass reads it directly (no input copy).
         let input=null,src=null;
         const temporal=plan.temporal>0;
-        if(plan.spatial&&this.computeSpatial&&isFrame(source)){const t=this.target('spatial',w,h,plan.quality),p=this.computePipeline(plan.spatial,t.format);
+        if(plan.spatial&&this.computeSpatial&&isFrame(source)&&!temporal){const t=this.target('spatial',w,h,plan.quality),p=this.computePipeline(plan.spatial,t.format);
           if(p){const ext=this.device.importExternalTexture({source}),layout=this.layouts[this.computeLayout(t.format)];
             const group=this.device.createBindGroup({layout,entries:[{binding:0,resource:{buffer:this.uniform('spatial',PACK.spatial(plan.spatial))}},{binding:1,resource:ext},{binding:2,resource:this.sampler},{binding:3,resource:t.view}]});
             passes.push({pipeline:p,group,dispatch:[Math.ceil(w/32),Math.ceil(h/32)]});src=t;trace?.push('spatialCompute');}}
         if(!src){input=this.importFrame(source,w,h,passes,trace);if(!input)return false;src=input;}
-        if(plan.spatial&&src===input){const t=this.target('spatial',w,h,plan.quality),{pipeline,generic}=this.spatialPipeline(plan.spatial,t.format);if(!pipeline)return false;
-          passes.push({pipeline,group:this.bind('tex',this.uniform('spatial',PACK.spatial(plan.spatial)),src.view),view:t.view});src=t;
+        const valid=temporal&&R.historyValid(this.previous,time,w,h);
+        if(plan.spatial&&src===input){
+          // Fused Estabilidade as in WebGL2: the spatial pass reads the history and writes the other history target.
+          const index=(this.historyIndex||0)^1,u=temporal?{...plan.spatial,temporal:valid?plan.spatial.temporal:0}:plan.spatial;
+          const t=temporal?this.target('history'+index,w,h,true):this.target('spatial',w,h,plan.quality),{pipeline,generic}=this.spatialPipeline(plan.spatial,t.format);if(!pipeline)return false;
+          const uniforms=this.uniform('spatial',PACK.spatial(u));
+          passes.push({pipeline,group:temporal?this.bindMulti(uniforms,[src.view,this.target('history'+(index^1),w,h,true).view]):this.bind('tex',uniforms,src.view),view:t.view});src=t;
+          if(temporal)this.historyIndex=index;
           trace?.push(generic?'spatial':'spatial@'+R.spatialKey(R.spatialProfile(plan.spatial,'highp')));}
-        // Zero-vector Estabilidade as in WebGL2: one blend with the history at the same pixel (ping-pong, rgba16float).
-        if(temporal){const index=(this.historyIndex||0)^1,p=this.ready('temporal','multi','rgba16float');if(!p)return false;
-          const history=this.target('history'+(index^1),w,h,true),out=this.target('history'+index,w,h,true),valid=R.historyValid(this.previous,time,w,h);
+        // Without spatial filters, the separate zero-vector pass (ping-pong, rgba16float).
+        else if(temporal){const index=(this.historyIndex||0)^1,p=this.ready('temporal','multi','rgba16float');if(!p)return false;
+          const history=this.target('history'+(index^1),w,h,true),out=this.target('history'+index,w,h,true);
           passes.push({pipeline:p,group:this.bindMulti(this.uniform('temporal',PACK.temporal({temporal:valid?plan.temporal:0})),[src.view,history.view]),view:out.view});
           src=out;this.historyIndex=index;trace?.push('temporal');}
         this.previous=temporal?{time,w,h}:null;
