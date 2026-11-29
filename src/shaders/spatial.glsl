@@ -177,7 +177,9 @@ void main(){
  #endif
  #if SPATIAL_TEMPORAL
  if(temporal>0.){
-  // Same input as the former separate pass: the 8-bit spatial target rounded (and dithered) the result.
+  // Same input as the former separate pass: the 8-bit spatial target rounded (and dithered) the result. Frames
+  // without a valid history (temporal 0) keep the unrounded value: at most 1 code, and the generic shader stays
+  // byte-identical to the variants.
   if(quantize)result=floor(clamp(result,0.,1.)*255.+.5)/255.;
   // Zero-vector blend with the history at this pixel (weight up to 0.9 where still): rejected where the 3x3 tent
   // mean of the frame and of the history differ above the noise (motion, cut, light) or the pixel disagrees.

@@ -119,7 +119,8 @@
       const profile=spatialConstants(R.spatialProfile({cleanup:d.cleanup,deband:d.deband,chroma:d.chroma,detail:d.detail,antialias:d.antialias,debandTaps:4,quantize:true,selective:d.spatialMode==='selective'},'highp'));
       jobs.push(this.build('spatial','tex','rgba8unorm',profile));
       if(this.options.settings){const plan=R.framePlan(R.normalize(this.options.settings),this.budget,1920,1080,1920,1080,true);
-        if(plan.spatial)jobs.push(this.build('spatial','tex',plan.quality?'rgba16float':'rgba8unorm',spatialConstants(R.spatialProfile(plan.spatial,'highp'))));}
+        // With Estabilidade the spatial pass is the fused entry writing the float history.
+        if(plan.spatial)jobs.push(plan.temporal>0?this.build('spatialTemporal','multi','rgba16float',spatialConstants(R.spatialProfile(plan.spatial,'highp'))):this.build('spatial','tex',plan.quality?'rgba16float':'rgba8unorm',spatialConstants(R.spatialProfile(plan.spatial,'highp'))));}
       if(this.computeSpatial)jobs.push(this.warmCompute());
       for(const t of new Set([out,'rgba8unorm']))for(const n of ['casFiltered','cas','sgsr','rcas'])jobs.push(this.build(n,'tex',t,CONSTANTS[n]));
       await Promise.all(jobs);}
@@ -141,9 +142,10 @@
     // Bind group of the 'multi' layout: views[0] is the source, views[1..4] t1..t4 (unused ones repeat the source).
     bindMulti(buffer,views){const entries=[{binding:0,resource:{buffer:buffer||this.dummy}},{binding:1,resource:views[0]},{binding:2,resource:this.sampler}];
       for(let i=1;i<=4;i++)entries.push({binding:i+2,resource:views[i]||views[0]});return this.device.createBindGroup({layout:this.layouts.multi,entries});}
-    // Whether every temporal pipeline is compiled; the first call starts their builds (audit 10.2.4: until then the
-    // frames that need them stay in WebGL2, so none is lost while they compile).
-    temporalReady(){let ok=true;for(const [name,kind,format,constants] of TEMPORAL)if(!this.ready(name,kind,format,constants))ok=false;return ok;}
+    // Whether the temporal pipelines are compiled (fused: only the fused spatial entry; false: only the separate pass;
+    // undefined: both); the first call starts their builds (audit 10.2.4: until then the frames that need them stay in
+    // WebGL2, so none is lost while they compile).
+    temporalReady(fused){let ok=true;for(const [name,kind,format,constants] of TEMPORAL)if((name==='temporal'&&fused)||(name==='spatialTemporal'&&fused===false))continue;else if(!this.ready(name,kind,format,constants))ok=false;return ok;}
     // Records one full-screen pass. ts: {begin,end} query indices of the frame's first or last pass.
     pass(encoder,pipeline,group,view,ts){const d={colorAttachments:[{view,loadOp:'clear',storeOp:'store',clearValue:[0,0,0,1]}]};
       if(ts&&(ts.begin!=null||ts.end!=null)){d.timestampWrites={querySet:this.querySet};if(ts.begin!=null)d.timestampWrites.beginningOfPassWriteIndex=ts.begin;if(ts.end!=null)d.timestampWrites.endOfPassWriteIndex=ts.end;}
@@ -175,7 +177,7 @@
     }
     // Whether this renderer draws a frame with these settings: not neural restoration (WebGL2 only), nor temporal
     // until its pipelines are compiled.
-    supports(rawSettings,w,h,outW,outH){const s=R.normalize(rawSettings),plan=R.framePlan(s,this.budget,w,h,outW,outH,true);return R.rendererSupports(plan)&&(!(plan.temporal>0)||this.temporalReady());}
+    supports(rawSettings,w,h,outW,outH){const s=R.normalize(rawSettings),plan=R.framePlan(s,this.budget,w,h,outW,outH,true);return R.rendererSupports(plan)&&(!(plan.temporal>0)||this.temporalReady(!!plan.spatial));}
     // First timestamp query index of a free slot, or null without timestamps or with 4 frames pending.
     nextQueries(){if(!this.timestamps||this.pending.length>=PENDING)return null;const q=(this.nextQuery%SLOTS)*4;this.nextQuery++;return q;}
     // Copies the frame's timestamps (begin/end of render, and of present when deferred) to a mappable buffer.
@@ -218,21 +220,21 @@
             const group=this.device.createBindGroup({layout,entries:[{binding:0,resource:{buffer:this.uniform('spatial',PACK.spatial(plan.spatial))}},{binding:1,resource:ext},{binding:2,resource:this.sampler},{binding:3,resource:t.view}]});
             passes.push({pipeline:p,group,dispatch:[Math.ceil(w/32),Math.ceil(h/32)]});src=t;trace?.push('spatialCompute');}}
         if(!src){input=this.importFrame(source,w,h,passes,trace);if(!input)return false;src=input;}
-        const valid=temporal&&R.historyValid(this.previous,time,w,h);
+        // The history only advances once the frame is submitted (a later pipeline may still be compiling).
+        const valid=temporal&&R.historyValid(this.previous,time,w,h);let nextHistory=null;
         if(plan.spatial&&src===input){
           // Fused Estabilidade as in WebGL2: the spatial pass reads the history and writes the other history target.
           const index=(this.historyIndex||0)^1,u=temporal?{...plan.spatial,temporal:valid?plan.spatial.temporal:0}:plan.spatial;
           const t=temporal?this.target('history'+index,w,h,true):this.target('spatial',w,h,plan.quality),{pipeline,generic}=this.spatialPipeline(plan.spatial,t.format);if(!pipeline)return false;
           const uniforms=this.uniform('spatial',PACK.spatial(u));
           passes.push({pipeline,group:temporal?this.bindMulti(uniforms,[src.view,this.target('history'+(index^1),w,h,true).view]):this.bind('tex',uniforms,src.view),view:t.view});src=t;
-          if(temporal)this.historyIndex=index;
+          if(temporal)nextHistory=index;
           trace?.push(generic?'spatial':'spatial@'+R.spatialKey(R.spatialProfile(plan.spatial,'highp')));}
         // Without spatial filters, the separate zero-vector pass (ping-pong, rgba16float).
         else if(temporal){const index=(this.historyIndex||0)^1,p=this.ready('temporal','multi','rgba16float');if(!p)return false;
           const history=this.target('history'+(index^1),w,h,true),out=this.target('history'+index,w,h,true);
           passes.push({pipeline:p,group:this.bindMulti(this.uniform('temporal',PACK.temporal({temporal:valid?plan.temporal:0})),[src.view,history.view]),view:out.view});
-          src=out;this.historyIndex=index;trace?.push('temporal');}
-        this.previous=temporal?{time,w,h}:null;
+          src=out;nextHistory=index;trace?.push('temporal');}
         if(plan.antialias>0){const t=this.target('aa',w,h,plan.quality),p=this.ready('antialias','tex',t.format);if(!p)return false;
           passes.push({pipeline:p,group:this.bind('tex',this.uniform('antialias',PACK.antialias({amount:plan.antialias})),src.view),view:t.view});src=t;trace?.push('antialias');}
         if(plan.scaler==='easu'){const t=this.target('scaled',outW,outH,plan.quality),p=this.ready('easu','tex',t.format);if(!p)return false;
@@ -256,6 +258,7 @@
           this.encode(encoder,passes,item?.q);this.collect(encoder,item);trace?.push(final.name+(final.filterId?'#'+final.filterId:''));
         }
         this.device.queue.submit([encoder.finish()]);this.track();if(item?.read)this.mapPending(item);
+        if(nextHistory!==null)this.historyIndex=nextHistory;this.previous=temporal?{time,w,h}:null;
         if(segment)this.diagnostics.passes(segment,trace.join(','),final);
         // Audit C09: the frame's ticket, closed by present() or a discarded slot when deferred or paced.
         const ticket=segment?this.diagnostics.rendered(segment,!!(outputTarget&&deferFinal),!outputTarget):null;

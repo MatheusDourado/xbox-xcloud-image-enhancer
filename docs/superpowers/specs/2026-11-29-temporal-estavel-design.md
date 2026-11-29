@@ -101,7 +101,7 @@ Design:
   - O passe espacial escreve no histórico float em ping-pong (`history0`/`history1`) e não roda o passe `temporal` separado.
   - Sem passe espacial no plano, o passe separado continua.
   - Calibrado na fixture: a mistura vem depois do dither e, com `quantize`, depois de arredondar o resultado a 8 bits. Assim a entrada fica igual à do passe separado, que lia o alvo RGBA8 do spatial. Sem esse arredondamento, a fixture piorava 5% por diferença de arredondamento, não por rastro.
-- **Mistura**, no fim do spatial e antes do dither:
+- **Mistura**, no fim do spatial, depois do dither e do arredondamento (ver o item calibrado abaixo):
   - `old` = histórico no pixel, preso em `[min(lo, result) - .004, max(hi, result) + .004]`, onde `lo`/`hi` vêm da cruz do quadro bruto;
   - mudança local = `|lum(tenda(source) - tenda(history))| / 4`;
   - discordância = `|lum(old - result)|`;
