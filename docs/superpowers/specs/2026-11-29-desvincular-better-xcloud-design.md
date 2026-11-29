@@ -10,44 +10,47 @@ teclado, controles de toque, menu). Hoje o projeto carrega o Better xCloud 6.7.1
 de 470 KB, `script.js`) para a www.xbox.com/play e recorta dele, no build, o player de canvas que o
 play.xbox.com usa.
 
-Objetivo: **um único userscript, sem nenhum código do Better xCloud em tempo de execução**, que roda igual
-nas duas URLs e é o mesmo arquivo que o APK injeta. Ele é usado no Tampermonkey (Mac e notebook do
+Objetivo: **um único userscript, sem nenhum código do Better xCloud em tempo de execução**, que trata o
+play.xbox.com e manda a www.xbox.com/play para lá. É o mesmo arquivo que o APK injeta. Ele é usado no Tampermonkey (Mac e notebook do
 Matheus) e no APK (Poco F7).
 
 ## Metas
 
 1. Um único arquivo gerado, `xcloud-enhanced.user.js`, com `@match` para `https://www.xbox.com/*` e
    `https://play.xbox.com/*`.
-2. Nas duas URLs, o comportamento atual do play.xbox.com: host próprio que acha o `<video>` do WebRTC,
-   player de canvas próprio, botão flutuante, painel em diálogo, HUD, `streamResolution` e `preventDrops`.
-3. O player de canvas (`BaseStreamPlayer`, `BaseCanvasPlayer`, `WebGL2Player`, ~8 KB) e o shader CAS/USM de
+2. No play.xbox.com, o comportamento atual: host próprio que acha o `<video>` do WebRTC, player de canvas
+   próprio, botão flutuante, painel em diálogo, HUD, `streamResolution` e `preventDrops`.
+3. Na www.xbox.com, ao entrar num caminho `/play` (com ou sem locale), redirecionar para
+   `https://play.xbox.com/`. O Matheus prefere o play (aprovação de 2026-11-29: hoje às vezes abre a www,
+   às vezes cai no play).
+4. O player de canvas (`BaseStreamPlayer`, `BaseCanvasPlayer`, `WebGL2Player`, ~8 KB) e o shader CAS/USM de
    referência passam a ser código nosso em `src/`, com crédito ao Better xCloud (redphx, MIT).
-4. `script.js` sai do build e do repositório.
-5. O APK injeta só esse script, nas duas origens, e abre direto em `https://play.xbox.com/`.
-6. Um único anexo no release.
+5. `script.js` sai do build e do repositório.
+6. O APK injeta só esse script, nas duas origens, e abre direto em `https://play.xbox.com/`.
+7. Um único anexo no release.
 
 ## Não metas
 
 - Recriar funções do Better xCloud (região, codec, bitrate, contornar restrição, mouse e teclado, toque,
   menu de stream).
 - Mudar o tratamento, o pacing, a Fluidez ou a Estabilidade.
-- Corrigir o que estiver diferente na www quando ela roda sem o Better xCloud além do mínimo para o host
-  achar o vídeo e o pedido de sessão (ver Riscos).
+- Tratar o stream na www. Ela só redireciona.
+- Levar o jogo aberto na www para o mesmo jogo no play.xbox.com (o redirecionamento vai para a página
+  inicial; o formato dos links da www para o play não foi verificado).
 
 ## Anti-metas (falha mesmo funcionando)
 
 - Imagem ou custo de GPU diferentes da v10.2.6 no play.xbox.com. Os shaders gerados (`BxShaders`, `BxWgsl`)
   têm de ser **idênticos byte a byte** aos da v10.2.6 (salvo o `BxBuild`).
 - Alterar código do site da Microsoft. Continua valendo: canvas por cima, vídeo transparente.
-- Rodar junto com o Better xCloud antigo sem avisar (os dois reescreveriam o mesmo pedido e o mesmo vídeo).
 
 ## Abordagens consideradas
 
-- **A. Um script com host próprio nas duas URLs (escolhida pelo Matheus).** A www vira mais uma URL do host
-  do play.xbox.com. Custo quase igual ao de B e cobre as duas URLs que ele usa. Se a www falhar na
-  pré-release, o recuo para B é só trocar o comportamento na www.
-- B. Um script só para o play.xbox.com, que redireciona a www. Menos superfície, mas o Matheus perde a www
-  no Mac e no notebook e fica sem alternativa se o play.xbox.com tiver problema no Chrome dele.
+- A. Um script com host próprio nas duas URLs. Escolhida primeiro; trocada na aprovação, quando o Matheus
+  pediu para forçar o play.
+- **B. Um script para o play.xbox.com, que redireciona a www (escolhida na aprovação).** Um site só para
+  manter e validar, que é o que o Matheus prefere usar. Contra: sem alternativa se o play.xbox.com tiver
+  problema no Chrome do Mac ou do notebook; nesse caso o recuo é A.
 - C. Manter o Better xCloud congelado na www. Descartada: é o contrário de desvincular.
 
 ## Desenho
@@ -94,33 +97,30 @@ Matheus) e no APK (Poco F7).
 - Os shims do `prelude.js` que só existiam para o código alheio (`BxLogger`, `getStreamPref`). `STATES` fica
   (é o registro da conexão que a telemetria usa), podendo ser renomeado se o builder preferir.
 
-### Host nas duas URLs (`src/play/host.js`, `src/play/prelude.js`)
+### Redirecionamento na www (`src/play/redirect.js`, novo)
 
-- O host roda nas duas origens. Na www, o botão flutuante e a varredura do vídeo só agem em caminhos
-  `/play` (com ou sem locale, ex. `/pt-BR/play/...`); o site é SPA, por isso o `@match` cobre `www.xbox.com/*`
-  e o host acompanha a navegação.
-- O idioma continua vindo do locale da URL na www (`i18n.js` já faz isso).
-- As configurações ficam no `localStorage` de cada origem (`BxImageFilter.v9`): na www, quem tinha o fork
-  antigo herda os valores dele (com a migração do "Nativo").
-- **Proteção contra o Better xCloud antigo:** os wrappers do `prelude.js` são instalados no document-start,
-  antes de dar para saber se o Better xCloud está na página. Por isso a checagem é feita **a cada uso**: com
-  o Better xCloud presente (ex. `BX_EXPOSED`/`BX_FLAGS`), `fetch`, `send` e `getStats` repassam sem mudar
-  nada, o host não liga e há um aviso no console (uma vez). Melhor esforço; a ordem entre scripts do
-  Tampermonkey não é garantida. O invólucro antigo do APK que define `window.BX_FLAGS` sai, senão o script
-  detectaria a si mesmo. (Call minha.)
+- Primeira coisa do script, no document-start: em `www.xbox.com`, se o caminho é `/play` ou `/<locale>/play`
+  (com ou sem o resto), `location.replace('https://play.xbox.com/')` e nada mais do script roda.
+- O site da www é SPA: o `@match` cobre `www.xbox.com/*` e o redirecionamento também vale para a navegação
+  interna até `/play` (ex. `pushState`/`popstate`). Em outras páginas da www o script não faz nada.
+- Sem host, sem ganchos de rede e sem painel na www. Por isso não há conflito com um Better xCloud antigo
+  esquecido no Tampermonkey: ele não roda no play.xbox.com (o 6.7.x não funciona no site novo).
+- As configurações seguem no `localStorage` do play.xbox.com (`BxImageFilter.v9`), como hoje.
 
 ### APK (`android/`)
 
 - `START_URL = "https://play.xbox.com/"`.
 - Um único asset (`enhanced.js`, cópia do `xcloud-enhanced.user.js`), registrado por `DocumentStart.add`
-  para `https://www.xbox.com` e `https://play.xbox.com`, com o `evaluateJavascript` de reserva nas duas.
+  para `https://www.xbox.com` e `https://play.xbox.com`, com o `evaluateJavascript` de reserva nas duas (na www
+  ele só redireciona).
 - O invólucro (`wrapPlay`) passa a aceitar as duas origens; a marca de "uma vez por documento" continua.
-- Some a leitura de `userscript.js`; a ponte (`BxAndroid`) não muda.
+- Some a leitura de `userscript.js` e o invólucro antigo da www (o que define `window.BX_FLAGS`); a ponte
+  (`BxAndroid`) não muda.
 
 ### Testes, harnesses e CI
 
-- Lógica nova com teste que falha antes (TDD): migração do "Nativo", `@match`/host nas duas origens
-  (caminho `/play` na www sim, outras páginas da www não), detecção do Better xCloud, shaders idênticos à v10.2.6
+- Lógica nova com teste que falha antes (TDD): migração do "Nativo", redirecionamento (`/play` e
+  `/pt-BR/play/...` na www sim, outras páginas da www não, play.xbox.com nunca), shaders idênticos à v10.2.6
   (referência gravada a partir da tag, ex. hash dos `BxShaders`/`BxWgsl`).
 - `filter.test.cjs`, `playback.test.cjs`, `engine.test.cjs` passam a ler o script novo ou `src/player.js`
   em vez do arquivo-base e do userscript da www.
@@ -136,7 +136,7 @@ Matheus) e no APK (Poco F7).
   `docs/third-party-v8.md`, `AGENTS.md` (mapa sem `script.js`, novo gerado), skill `release` (lista de
   arquivos com versão).
 - Instrução de instalação: no Tampermonkey, excluir os **dois** userscripts da v10.2.6 (www e play) e instalar só o novo.
-- Se a www redireciona hoje para o play.xbox.com não foi confirmado; a conferência da www é o primeiro item da pré-release.
+- A www.xbox.com/play passa a levar sempre ao play.xbox.com.
 
 ## Restrições
 
@@ -153,15 +153,14 @@ Matheus) e no APK (Poco F7).
 2. Pré-release (APK e userscript de teste, sem publicar):
    - Poco F7, play.xbox.com: tratamento, painel, HUD, `streamResolution` 1080p e `preventDrops` como na
      v10.2.6; uma passada curta de medição para conferir custo de GPU e frame time.
-   - Mac ou notebook (Tampermonkey, pelo Matheus ou por mim se ele liberar): www.xbox.com/play e play.xbox.com
-     com o vídeo achado, tratamento ligado e pedido de 1080p aceito.
-3. Se a www falhar e o conserto não for pequeno: recuo para B (redirecionar a www) com o OK do Matheus.
+   - Mac ou notebook (Tampermonkey, pelo Matheus ou por mim se ele liberar): www.xbox.com/play redireciona;
+     no play.xbox.com, vídeo achado, tratamento ligado e pedido de 1080p aceito.
+3. Se o play.xbox.com falhar no Chrome do Mac ou do notebook: recuo para A (host na www) com o OK do Matheus.
 
 ## Riscos
 
-- **www sem o Better xCloud nunca testada.** O seletor `[data-testid="media-container"]` e a URL
-  `/sessions/cloud/play` podem ser outros lá. O host já tem busca genérica pelo `<video>` com WebRTC, e
-  o `preventDrops` age em `getStats` (genérico). A reescrita de resolução precisa ser confirmada.
+- O play.xbox.com no Chrome do Mac e do notebook com o script novo não foi testado (no Poco, sim).
+- O jogo aberto por link da www cai na página inicial do play.xbox.com, não no jogo.
 - No Poco, a `www.xbox.com/play` deu `ERR_NAME_NOT_RESOLVED` num teste rápido em 2026-11-29 (causa não
   investigada). Com o APK abrindo direto no play.xbox.com, isso não bloqueia.
 - Mudança de nome do arquivo: o Tampermonkey trata como script novo (sem `@updateURL`, nada se perde).
@@ -170,4 +169,5 @@ Matheus) e no APK (Poco F7).
 
 - Estrutura interna de `src/player.js` e se `STATES` é renomeado.
 - Como gravar a referência dos shaders da v10.2.6 (hash em teste, arquivo de fixture).
-- Versão: proposta 11.0.0 (entrega renomeada e www sem Better xCloud); decide-se na skill `release`.
+- Detecção da navegação interna da www (hook de `history` ou checagem periódica).
+- Versão: proposta 11.0.0 (entrega renomeada e www redirecionada); decide-se na skill `release`.
