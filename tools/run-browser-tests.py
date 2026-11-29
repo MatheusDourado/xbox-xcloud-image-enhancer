@@ -35,10 +35,12 @@ WEBGPU_FLAGS = [['--enable-gpu', '--enable-unsafe-webgpu'],
 
 class Handler(SimpleHTTPRequestHandler):
     def log_message(self, *args):
+        """Silences the request log."""
         pass
 
 
 def run_page(browser, port, page_name):
+    """Loads one harness page, waits for its #result JSON and returns the suite row (prints PASS/FAIL/SKIP)."""
     # pt-BR: the harnesses assert the source (pt-BR) texts; tests/i18n.test.cjs covers the other languages.
     page = browser.new_page(locale='pt-BR')
     errors = []
@@ -64,6 +66,7 @@ def run_page(browser, port, page_name):
 
 
 def main():
+    """Builds the harness pages, runs every suite (WebGPU with fallback flags), writes results.json; 1 on failure."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--channel', help='Use an installed browser, e.g. chrome')
     parser.add_argument('--executable', help="Browser binary, e.g. the CI's Chromium from another Playwright version")

@@ -8,15 +8,18 @@ struct Params {iResolution:vec2f, sharpenFactor:f32, brightness:f32, contrast:f3
 override LIMIT:bool=true;
 const CAS_CONTRAST_PEAK=0.8*-3.0+8.0;
 const LUMINOSITY_FACTOR=vec3f(0.299,0.587,0.114);
+// Keeps sharpening only above the noise floor, within [lo,hi] +- haloMargin; luma-only when lumaSharpen.
 fn limitSharpen(center:vec3f,sharpened:vec3f,lo:vec3f,hi:vec3f)->vec3f{
  let range=max(max(hi.r-lo.r,hi.g-lo.g),hi.b-lo.b);
  let detail=smoothstep(u.noiseFloor,u.noiseFloor+4.0/255.0,range);
  var result=clamp(mix(center,sharpened,detail),lo-vec3f(u.haloMargin),hi+vec3f(u.haloMargin));
  if(u.lumaSharpen>.5){result=clamp(center+vec3f(dot(result-center,vec3f(0.2126,0.7152,0.0722))),vec3f(0),vec3f(1));}
  return result;}
+// limitSharpen with the cross-neighborhood min/max when LIMIT; otherwise returns sharpened as is.
 fn limited(e:vec3f,sharpened:vec3f,b:vec3f,d:vec3f,f:vec3f,h:vec3f)->vec3f{
  if(!LIMIT){return sharpened;}
  return limitSharpen(e,sharpened,min(min(min(d,e),min(f,b)),h),max(max(max(d,e),max(f,b)),h));}
+// Better xCloud sharpening of e at coord: USM (filterId 1) or CAS, scaled by sharpenFactor, then limited.
 fn clarityBoost(coord:vec2f,e:vec3f)->vec3f{
  let texelSize=1.0/vec2f(sourceSize());
  let b=sampleGL(coord+texelSize*vec2f(0,1)).rgb;let d=sampleGL(coord+texelSize*vec2f(-1,0)).rgb;
@@ -41,6 +44,7 @@ fn clarityBoost(coord:vec2f,e:vec3f)->vec3f{
  let window=b+d+f+h;
  let outColor=clamp((window*weightRgb+e)*reciprocalWeightRgb,vec3f(0),vec3f(1));
  return limited(e,mix(e,outColor,u.sharpenFactor/2.0),b,d,f,h);}
+// Outputs the sharpened (sharpenFactor > 0) source with saturation, contrast, brightness and finishColor.
 @fragment fn fs(@builtin(position) position:vec4f)->@location(0) vec4f{
  let fc=fragGL(position,u.iResolution.y);let uv=fc/u.iResolution;
  var color=sampleGL(uv).rgb;

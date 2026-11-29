@@ -87,7 +87,9 @@
  // Latency bar segments and their legend letters (network, buffer, decoding, treatment, wait): hues apart from the
  // grade colours (yellow/red), so a segment never reads as a warning.
  const SEG = ['#5aa9ff', '#b48cff', '#ff9f5a', '#5fd38d', '#e879c6'];
+ // Severity rank of a grade: bad 3, ok 2, good/info 1, else 0.
  const RANK = v => v === 'bad' ? 3 : v === 'ok' ? 2 : v === 'good' || v === 'info' ? 1 : 0;
+ // True for a finite number.
  const num = v => typeof v === 'number' && Number.isFinite(v);
  // HUD scale (--s) from the same media queries as the CSS.
  const scaleNow = () => { try { return matchMedia('(min-height:1000px)').matches ? 1.6 : matchMedia('(min-height:640px)').matches ? 1.35 : 1; } catch { return 1; } };
@@ -99,19 +101,28 @@
  // A field is a span holding one Text node; writes happen only when its text or grade changed.
  // In the HUD good values stay white: only ok/bad/info/none get a color.
  const E = (tag, cls, ...kids) => { const e = doc.createElement(tag); if (cls) e.className = cls; for (const k of kids) e.append(k); return e; };
+ // New field: a span with one Text node; g caches its grade.
  function field(cls = 'bxif-h-v', initial = '—') { const t = doc.createTextNode(initial); return {e: E('span', cls, t), t, g: undefined}; }
+ // Label span (bxif-h-k); sub: secondary-text span (bxif-h-s).
  const lab = text => E('span', 'bxif-h-k', text), sub = text => E('span', 'bxif-h-s', text);
+ // Writes a field's text and grade only when changed; 'good' clears the color (no data-g).
  function put(x, text, g) {
   if (x.t.data !== text) x.t.data = text;
   const v = g && g !== 'good' ? g : null;
   if (x.g !== v) { x.g = v; if (v) x.e.setAttribute('data-g', v); else x.e.removeAttribute('data-g'); }
  }
+ // Sets or removes an attribute only when it changed (cached on the element); true sets it empty.
  function attr(e, k, v) { const c = e._bxifH || (e._bxifH = {}); if (c[k] === v) return; c[k] = v; if (v === null || v === false || v === undefined) e.removeAttribute(k); else e.setAttribute(k, v === true ? '' : v); }
+ // Sets a CSS property only when it changed (cached on the element).
  function prop(e, k, v) { const c = e._bxifP || (e._bxifP = {}); if (c[k] !== v) { c[k] = v; e.style.setProperty(k, v); } }
+ // Hides or shows an element through data-off.
  const off = (e, flag) => attr(e, 'data-off', !!flag);
+ // Grade dot element; set(g) writes its data-g ('none' when empty).
  function dot() { const e = E('i', 'bxif-h-dot'); return {e, set(g) { attr(e, 'data-g', g || 'none'); }}; }
+ // Gives a field a minimum width in ch, so the layout does not jump as digits change.
  const minCh = (x, ch) => { x.e.style.display = 'inline-block'; x.e.style.minWidth = ch + 'ch'; return x; };
 
+ // Builds the compact card into el: FPS line with sparkline, MS/TRAV/LAT/GPU line, chips line.
  function buildCard() {
   const d = dot(), fps = field('bxif-h-fps'), tag = field('bxif-h-tag', ''), badge = field('bxif-h-badge', ''), cv = E('canvas', 'bxif-h-spark');
   off(tag.e, true); off(badge.e, true);
@@ -121,9 +132,11 @@
   el.append(E('div', 'bxif-h-l1', d.e, fps.e, lab('FPS'), tag.e, cv, badge.e), E('div', 'bxif-h-l2', lab('MS'), rit.e, lab(t('TRAV')), trav.e, lab('LAT'), lat.e, lab('GPU'), gpu.e), l3);
   return {kind: 'card', dot: d, fps, tag, badge, cv, gpu, rit, trav, lat, chips, chipEls: chips.map(c => c.e), l3, spark: {count: 60, w: 56, h: 12}};
  }
+ // Builds the column for the black bar beside the video (w px wide); full adds every indicator.
  function buildLateral(w, full) {
   const d = dot(), fps = field('bxif-h-fps'), tag = field('bxif-h-tag', ''), badge = field('bxif-h-badge', ''), cv = E('canvas', 'bxif-h-spark');
   const rit = field(), ritDev = field('bxif-h-s'), trav = field(), lat = field(), gpu = field(), chips = [field('bxif-h-chip', ''), field('bxif-h-chip', '')];
+  // Row div holding kids; cap: a caption row with a label.
   const line = (...kids) => E('div', null, ...kids), cap = text => { const e = line(lab(text)); e.className = 'bxif-h-cap'; return e; };
   const chipRows = chips.map(c => line(c.e)), badgeRow = line(badge.e), tagRow = line(tag.e);
   for (const e of [...chipRows, badgeRow, tagRow]) off(e, true);
@@ -142,6 +155,7 @@
   el.append(E('div', 'bxif-h-col', line(d.e, fps.e), line(lab('FPS')), cv, ...rows, ...chipRows, badgeRow, tagRow));
   return {kind: 'lateral', dot: d, fps, tag, badge, cv, gpu, rit, ritDev, trav, lat, chips, chipEls: chipRows, badgeEl: badgeRow, tagEl: tagRow, extra, spark: {count: 60, w: sw / s, h: full ? 16 : 12}};
  }
+ // Builds the full card: state, FPS, pacing, frames, Fluidez, GPU, latency bar, video, network and warning.
  function buildFull() {
   const d = dot(), word = field('bxif-h-word', ''), fps = field('bxif-h-big'), cv = E('canvas', 'bxif-h-spark');
   const mean = field(), dev = field(), p95 = field(), hit = field(), missParts = [sub(' · ' + t('pul') + ' '), null], miss = field(), descParts = [sub(' · ' + t('desc') + ' '), null, sub('/min')], desc = field();
@@ -153,6 +167,7 @@
   const vin = field(), vout = field(), codec = field('bxif-h-s', ''), dec = field();
   const br = field(), qp = field(), loss = field();
   const wbadge = field('bxif-h-badge', ''), wtext = field('bxif-h-val', '');
+  // Labelled row: translated key k and a value span holding kids.
   const row = (k, ...kids) => E('div', 'bxif-h-row', lab(t(k)), E('span', 'bxif-h-val', ...kids));
   const warn = E('div', 'bxif-h-grp', E('div', 'bxif-h-warn', wbadge.e, wtext.e));
   off(warn, true);
@@ -191,6 +206,7 @@
   const w = Math.round(Math.min(76, Math.max(56, usable - 8)));
   return {w, x: Math.round(inset + (usable - w) / 2)};
  }
+ // Resizes the sparkline canvas to the layout's spark size times the HUD scale.
  function sizeSpark() { if (f) sizeCanvas(f.cv, f.spark.w * s, f.spark.h * s); }
  // Rebuilds the inner DOM only when the mode or layout changed.
  function relayout() {
@@ -218,6 +234,7 @@
 
  /* ------------------------------ render ------------------------------ */
  const DEC = {hardware: 'HW', software: 'CPU'};
+ // One HUD update (2 Hz): places, relayouts if needed and writes every value with its hysteresis grade.
  function render() {
   n++;
   if (n % 4 === 1) place();
@@ -328,6 +345,7 @@
   if (net !== lastNet) { lastNet = net; lastNetAt = now; }
   return now - lastNetAt < 4000;
  }
+ // Shows the HUD and starts the render loop.
  function show() {
   showing = true;
   clearTimeout(fadeTimer); fadeTimer = 0;
@@ -335,6 +353,7 @@
   n = 0; calm = 0;
   clearTimeout(loopTimer); loop();
  }
+ // Stops the render loop and fades the HUD out (data-hiding for 160 ms).
  function hide() {
   showing = false;
   clearTimeout(loopTimer); loopTimer = 0;
@@ -352,9 +371,13 @@
   const want = !doc.hidden && (api.active || netLive());
   if (want && !showing) show(); else if (!want && showing) hide();
  }
+ // Hides the HUD on a hidden page; when visible again runs watch() at once.
  const onVisibility = () => { if (!el) return; if (doc.hidden) { if (showing) hide(); } else { clearTimeout(watchTimer); watch(); } };
+ // Viewport resize: re-read the safe-area insets and relayout on the next render.
  const onResize = () => { safe = null; layoutDirty = true; };
+ // HUD scale media query changed: relayout now if showing and redraw the sparkline.
  const onScale = () => { layoutDirty = true; if (showing) { relayout(); if (f) f.cv._bxifSig = null; } };
+ // Creates the inert HUD element in <html> and subscribes to visibility, resize, scale and DPR changes.
  function create() {
   el = doc.createElement('div');
   el.className = 'bxif-hud';
@@ -366,6 +389,7 @@
   try { mqs = [matchMedia('(min-height:640px)'), matchMedia('(min-height:1000px)')]; for (const m of mqs) m.addEventListener('change', onScale); } catch { mqs = []; }
   dprOff = ui.watchDpr?.(() => { if (f) { f.cv._bxifSig = null; sizeSpark(); } }) || null;
  }
+ // Stops every timer, removes the listeners and the HUD element.
  function teardown() {
   clearTimeout(watchTimer); clearTimeout(loopTimer); clearTimeout(fadeTimer); watchTimer = loopTimer = fadeTimer = 0;
   showing = false;

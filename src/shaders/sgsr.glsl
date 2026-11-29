@@ -49,8 +49,11 @@ uniform float brightness,contrast,saturation,shadows,deband;uniform bool diagnos
 out vec4 fragColor;
 /* FINISH_COLOR */
 float L(ivec2 p,ivec2 m){return dot(texelFetch(source,clamp(p,ivec2(0),m),0).rgb,vec3(.2126,.7152,.0722));}
+// Polynomial Lanczos-2 approximation for a squared distance x (SGSR fastLanczos2).
 float fastLanczos2(float x){float wA=x-4.;float wB=x*wA-wA;wA*=wA;return wB*wA;}
+// Lanczos weight of one luma tap at (dx,dy), reduced by its deviation; returns (weight, weight*luma).
 vec2 weightY(float dx,float dy,float c,float std){float x=(dx*dx+dy*dy)*.55+clamp(abs(c)*std,0.,1.);float w=fastLanczos2(x);return vec2(w,w*c);}
+// Outputs SGSR 1 upscaled color: luma edge sharpening when the vote passes threshold, then the finishing.
 void main(){
  highp vec2 size=vec2(textureSize(source,0)),uv=gl_FragCoord.xy/outputSize;ivec2 m=ivec2(size)-1;
  vec3 color=textureLod(source,uv,0.).rgb;float cy=dot(color,vec3(.2126,.7152,.0722));

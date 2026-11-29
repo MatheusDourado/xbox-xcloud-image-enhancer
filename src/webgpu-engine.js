@@ -7,11 +7,17 @@
   const t=globalThis.BxI18n?.t||((s,...a)=>s.replace(/\{(\d)\}/g,(m,i)=>a[i]??m));
   // Field order of each WGSL uniform struct (all f32; padded to 16 bytes).
   const PACK={
+    // Strengths: cleanup, deband, chroma, detail, antialias, then taps, quantize and selective.
     spatial:u=>[u.cleanup,u.deband,u.chroma,u.detail,u.antialias,u.debandTaps,u.quantize?1:0,u.selective?1:0],
+    // Params: output size.
     easu:(u,w,h)=>[w,h,0,0],
+    // Params: resolution, strengths, color finish, halo limiter and flags (filterId, quality, luma, diagnostic).
     cas:u=>[u.iResolution[0],u.iResolution[1],u.sharpenFactor,u.brightness,u.contrast,u.saturation,u.shadows,u.deband,u.haloMargin,u.noiseFloor,u.filterId,u.qualityMode?1:0,u.lumaSharpen?1:0,u.diagnostic?1:0,0,0],
+    // Params: output size, RCAS strength, halo limiter, color finish and flags.
     rcas:(u,w,h)=>[w,h,u.rcasStrength,u.haloMargin,u.noiseFloor,u.contrast,u.saturation,u.shadows,u.deband,u.diagnostic?1:0,u.lumaSharpen?1:0,0],
+    // Params: output size, sharpness, edge threshold, color finish and diagnostic flag.
     sgsr:(u,w,h)=>[w,h,u.sharp,u.threshold,u.brightness,u.contrast,u.saturation,u.shadows,u.deband,u.diagnostic?1:0,0,0],
+    // No parameters: one zeroed vec4.
     copy:()=>[0,0,0,0],
   };
   // Shader file and pipeline constants of each pass name used by framePlan.
@@ -22,11 +28,13 @@
   // WGSL files of each module after common.wgsl: the spatial filters are one function (spatial.wgsl) with a
   // fragment entry (texture source) and a compute entry (workgroup tile of the imported frame).
   const PARTS={spatial:['spatial','spatial-fs'],spatialCompute:['spatial','spatial-cs']};
+  // WGSL source of a module: common.wgsl plus its parts, with source type and LOAD/SAMPLE for kind ext or tex.
   function wgsl(name,kind,format){let code=[globalThis.BxWgsl.common,...(PARTS[name]||[name]).map(p=>globalThis.BxWgsl[p])].join('\n');const ext=kind==='ext';
     if(format)code=code.replaceAll('OUT_FORMAT',format);
     return code.replaceAll('SRC_TYPE',ext?'texture_external':'texture_2d<f32>').replaceAll('LOAD(','loadSource(').replaceAll('SAMPLE(','sampleSource(')+
       (ext?'\nfn loadSource(c:vec2i)->vec4f{return textureLoad(source,c);}\nfn sampleSource(uv:vec2f)->vec4f{return textureSampleBaseClampToEdge(source,linearSampler,uv);}\n'
         :'\nfn loadSource(c:vec2i)->vec4f{return textureLoad(source,c,0);}\nfn sampleSource(uv:vec2f)->vec4f{return textureSampleLevel(source,linearSampler,uv,0.0);}\n');}
+  // Whether source is a decoded frame (VideoFrame or <video>), imported as an external texture.
   const isFrame=s=>typeof VideoFrame!=='undefined'&&s instanceof VideoFrame||typeof HTMLVideoElement!=='undefined'&&s instanceof HTMLVideoElement;
   const SLOTS=16,PENDING=4;
   class GpuEngine {
@@ -52,23 +60,29 @@
     }
     // A failure (device lost, validation error) stops this renderer for good; the owner falls back to WebGL2.
     fail(reason){if(this.failed)return;this.failed=reason;try{this.onfail?.(reason);}catch{}}
+    // GPU budget whose degrade events are logged to the diagnostics.
     newBudget(){const b=R.createBudget();b.ondegrade=(reason,revision)=>this.diagnostics.event('degrade',{reason,revision});return b;}
+    // Cached shader module of a WGSL module for this source kind and output format.
     module(name,kind,format){const key=name+'|'+kind+'|'+(format||'');return this.modules[key]??=this.device.createShaderModule({code:wgsl(name,kind,format)});}
     // Compute layout of the fused spatial pass: the imported frame in, a storage texture of this format out.
     computeLayout(format){const key='extc:'+format;if(!this.pipelineLayouts[key]){const v=GPUShaderStage.COMPUTE;
       this.layouts[key]=this.device.createBindGroupLayout({entries:[{binding:0,visibility:v,buffer:{type:'uniform'}},{binding:1,visibility:v,externalTexture:{}},{binding:2,visibility:v,sampler:{type:'filtering'}},{binding:3,visibility:v,storageTexture:{access:'write-only',format}}]});
       this.pipelineLayouts[key]=this.device.createPipelineLayout({bindGroupLayouts:[this.layouts[key]]});}return key;}
+    // Compiles (once) the fused spatial compute pipeline for a format and constants; returns the shared promise.
     buildCompute(format,constants){const key=this.pipelineKey('spatialCompute','ext',format,constants);
       if(this.pipelines.has(key))return Promise.resolve(this.pipelines.get(key));let job=this.jobs.get(key);if(job)return job;
       const layout=this.pipelineLayouts[this.computeLayout(format)],module=this.module('spatialCompute','ext',format);
       job=this.device.createComputePipelineAsync({layout,compute:{module,entryPoint:'cs',constants}})
         .then(p=>{this.pipelines.set(key,p);this.jobs.delete(key);return p;},e=>{this.jobs.delete(key);this.failedVariants.add(key);throw e;});
       this.jobs.set(key,job);return job;}
+    // That compute pipeline if compiled, else null (starting the build unless it failed before).
     readyCompute(format,constants){const key=this.pipelineKey('spatialCompute','ext',format,constants);const p=this.pipelines.get(key);if(p)return p;
       if(!this.failedVariants.has(key))this.buildCompute(format,constants).catch(e=>console.warn('[BxWebGPU] compute pipeline failed',key,e));return null;}
+    // Compute pipeline of the spatial variant for these uniforms, or the generic one while it compiles.
     computePipeline(u,format){const c=spatialConstants(R.spatialProfile(u,'highp'));return this.readyCompute(format,c)||this.readyCompute(format,{FIXED:0});}
     // Pipeline for a pass, created asynchronously. ready() returns it or null while it compiles.
     pipelineKey(name,kind,format,constants){return [name,kind,format,JSON.stringify(constants||{})].join('|');}
+    // Compiles (once) the render pipeline of a pass; returns the shared promise, failures go to failedVariants.
     build(name,kind,format,constants={}){const key=this.pipelineKey(name,kind,format,constants);
       if(this.pipelines.has(key))return Promise.resolve(this.pipelines.get(key));
       let job=this.jobs.get(key);if(job)return job;
@@ -76,6 +90,7 @@
       job=this.device.createRenderPipelineAsync({layout:this.pipelineLayouts[kind],vertex:{module,entryPoint:'vs'},fragment:{module,entryPoint:'fs',targets:[{format}],constants},primitive:{topology:'triangle-list'}})
         .then(p=>{this.pipelines.set(key,p);this.jobs.delete(key);return p;},e=>{this.jobs.delete(key);this.failedVariants.add(key);throw e;});
       this.jobs.set(key,job);return job;}
+    // The compiled pipeline of a pass, or null while it compiles (starting the build unless it failed before).
     ready(name,kind,format,constants={}){const key=this.pipelineKey(name,kind,format,constants);const p=this.pipelines.get(key);if(p)return p;
       if(!this.failedVariants.has(key))this.build(name,kind,format,constants).catch(e=>console.warn('[BxWebGPU] pipeline failed',key,e));return null;}
     // Spatial pipeline for these uniforms: the compiled variant once ready, the generic one meanwhile (generic: true).
@@ -95,13 +110,17 @@
     // Compute pipelines of the fused spatial pass: the generic ones and the default variant.
     warmCompute(){const d=R.defaults,profile=spatialConstants(R.spatialProfile({cleanup:d.cleanup,deband:d.deband,chroma:d.chroma,detail:d.detail,antialias:d.antialias,debandTaps:4,quantize:true,selective:d.spatialMode==='selective'},'highp'));
       return Promise.all([this.buildCompute('rgba8unorm',{FIXED:0}),this.buildCompute('rgba16float',{FIXED:0}),this.buildCompute('rgba8unorm',profile)]);}
+    // New texture for render, sampling, storage and copies; fp: rgba16float, else rgba8unorm.
     texture(w,h,fp){return this.device.createTexture({size:[w,h],format:fp?'rgba16float':'rgba8unorm',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});}
+    // Named intermediate texture of this size and precision, reallocated only when either changes.
     target(name,w,h,fp=false){this.usedTargets?.add(name);let t=this.targets[name];if(t&&t.w===w&&t.h===h&&t.fp===fp)return t;
       this.diagnostics.event('target',{name,w,h,bytes:w*h*(fp?8:4),realloc:!!t});
       t?.texture.destroy();t={w,h,fp,format:fp?'rgba16float':'rgba8unorm'};t.texture=this.texture(w,h,fp);t.view=t.texture.createView();this.targets[name]=t;return t;}
+    // Uniform buffer for key (grown when needed), filled with values as f32.
     uniform(key,values){let b=this.uniforms.get(key);const size=Math.ceil(values.length/4)*16;
       if(!b||b.size<size){b?.destroy();b=this.device.createBuffer({size,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});this.uniforms.set(key,b);}
       const data=new Float32Array(size/4);data.set(values);this.device.queue.writeBuffer(b,0,data);return b;}
+    // Bind group for layout kind: uniforms (or a dummy), the source resource and the linear sampler.
     bind(kind,buffer,resource){return this.device.createBindGroup({layout:this.layouts[kind],entries:[{binding:0,resource:{buffer:buffer||this.dummy}},{binding:1,resource},{binding:2,resource:this.sampler}]});}
     // Records one full-screen pass. ts: {begin,end} query indices of the frame's first or last pass.
     pass(encoder,pipeline,group,view,ts){const d={colorAttachments:[{view,loadOp:'clear',storeOp:'store',clearValue:[0,0,0,1]}]};
@@ -124,7 +143,9 @@
       return input;}
     // The last pass of a frame: its pipeline for a target format and its uniform values.
     finalPass(f,format){const name=f.name,p=this.ready(name,'tex',format,CONSTANTS[name]);return p;}
+    // Packed uniform values of the frame's last pass for output size w x h.
     finalValues(f,w,h){return PACK[SHADER[f.name]]({...f.uniforms,filterId:f.filterId},w,h);}
+    // Output size after the GPU budget's reduction; also reconfigures the budget and reads finished timings.
     outputSize(w,h,settings){
       if(this.budget.limitMs!==settings.gpuBudget){this.resetBudget();this.budget.limitMs=settings.gpuBudget;}
       this.budget.configure(settings,h);this.poll();
@@ -132,15 +153,19 @@
     }
     // Whether this renderer draws a frame with these settings (neural restoration and temporal: WebGL2 only).
     supports(rawSettings,w,h,outW,outH){const s=R.normalize(rawSettings);return R.rendererSupports(R.framePlan(s,this.budget,w,h,outW,outH,true));}
+    // First timestamp query index of a free slot, or null without timestamps or with 4 frames pending.
     nextQueries(){if(!this.timestamps||this.pending.length>=PENDING)return null;const q=(this.nextQuery%SLOTS)*4;this.nextQuery++;return q;}
     // Copies the frame's timestamps (begin/end of render, and of present when deferred) to a mappable buffer.
     collect(encoder,item){if(!item)return;const n=item.parts*2,read=this.free.pop()||this.device.createBuffer({size:32,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
       // Resolve offsets must be multiples of 256: one 256-byte block per frame slot.
       const at=item.q/4*256;encoder.resolveQuerySet(this.querySet,item.q,n,this.resolve,at);encoder.copyBufferToBuffer(this.resolve,at,read,0,n*8);item.read=read;this.pending.push(item);}
+    // Reads the frame's timestamps asynchronously into item.ms (GPU time in ms, null on failure).
     mapPending(item){item.read.mapAsync(GPUMapMode.READ).then(()=>{const v=new BigUint64Array(item.read.getMappedRange());let ns=0;for(let i=0;i<item.parts;i++)ns+=Number(v[i*2+1]-v[i*2]);item.read.unmap();
         item.ms=ns/1e6;item.done=true;this.free.push(item.read);},()=>{item.done=true;item.ms=null;});}
+    // Feeds finished GPU timings, in order, to the budget and diagnostics when still of the current revision.
     poll(){while(this.pending.length&&this.pending[0].done){const item=this.pending.shift();
       if(item.ms!=null&&item.ms>=0&&item.revision===this.budget.revision){this.budget.sample(item.ms,item.mode);this.diagnostics.sample(item.segment,item.ms,'timestamp');}}}
+    // Draws one frame per BxRestoration.framePlan to the canvas or a named slot; false when it cannot (yet).
     render(source,outW,outH,rawSettings,time,diagnostic=false,outputTarget=null,deferFinal=false){
       if(this.failed)return false;
       const s=R.normalize(rawSettings),w=source.videoWidth||source.displayWidth||source.width,h=source.videoHeight||source.displayHeight||source.height;
@@ -194,6 +219,7 @@
         this.usedTargets=null;
       }
     }
+    // View of the canvas texture for this task, kept for read('canvas').
     canvasView(){this.canvasTexture=this.context.getCurrentTexture();return this.canvasTexture.createView();}
     // A slot leaving the pacer without being presented: its render() time still counts.
     flushSlot(t){const item=t.pendingQuery;t.pendingQuery=null;t.final=null;this.diagnostics.discarded(t.ticket);t.ticket=null;
@@ -219,11 +245,15 @@
         for(let y=0;y<h;y++)for(let x=0;x<w;x++)for(let c=0;c<4;c++)out[((h-1-y)*w+x)*4+c]=Math.round(Math.min(1,Math.max(0,f16(half[(y*row/2)+x*4+c])))*255);}
       else for(let y=0;y<h;y++){const a=src.subarray(y*row,y*row+w*4),o=(h-1-y)*w*4;out.set(a,o);if(bgra)for(let x=0;x<w;x++){const i=o+x*4,r=out[i];out[i]=out[i+2];out[i+2]=r;}}
       buf.unmap();buf.destroy();return out;}
+    // Drops the paced slots; with keepTargets, flushes their timings and keeps the textures.
     releasePaced(keepTargets=false){for(const [name,t] of Object.entries(this.targets))if(name.startsWith('paced')){
       if(keepTargets){this.flushSlot(t);continue;}
       t.pendingQuery=null;this.diagnostics.discarded(t.ticket);t.texture.destroy();delete this.targets[name];}}
+    // Clears the previous frame (temporal history).
     resetHistory(){this.previous=null;}
+    // New GPU budget: drops pending timings and the history.
     resetBudget(){for(const t of Object.values(this.targets))t.pendingQuery=null;this.pending=[];this.budget=this.newBudget();this.resetHistory();}
+    // Frees every texture and buffer and the device, and unconfigures the canvas.
     destroy(){for(const t of Object.values(this.targets))t.texture.destroy();this.targets={};for(const b of this.uniforms.values())b.destroy();this.uniforms.clear();
       this.querySet?.destroy();this.resolve?.destroy();this.dummy?.destroy();this.onfail=null;try{this.context.unconfigure();}catch{}this.device.destroy();}
   }

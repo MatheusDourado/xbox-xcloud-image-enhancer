@@ -7,14 +7,17 @@ uniform sampler2D source, previous, cut, fullSource, fullPrevious;
 uniform vec2 outputSize;
 uniform bool validHistory;
 out vec4 fragColor;
+// Rec.709 luma of c.
 float lum(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 float lowLuma[5],fullLuma[5];
+// Mean abs luma error of the 5-tap cross at candidate (quarter-size frames); tiny bias favors short vectors.
 float matchingError(vec2 uv,vec2 candidate,vec2 stepSize){
  float error=0.;for(int i=0;i<5;i++){
   vec2 d=i==0?vec2(0):i==1?vec2(1,0):i==2?vec2(-1,0):i==3?vec2(0,1):vec2(0,-1);
   error+=abs(lowLuma[i]-lum(texture(previous,uv+(d+candidate)*stepSize).rgb))*.2;
  }return error+length(candidate)*.00001;
 }
+// Mean abs luma error of the wide 5-tap cross (3 px arms) at offset, in full-size pixels.
 float fineError(vec2 uv,vec2 offset){
  vec2 size=vec2(textureSize(fullSource,0));
  float error=0.;
@@ -24,6 +27,7 @@ float fineError(vec2 uv,vec2 offset){
  }
  return error;
 }
+// Outputs the motion field: xy = vector in half source pixels (128 = zero), z = confidence; zero after a cut.
 void main(){
  if(!validHistory||texture(cut,vec2(.5)).r>.12){fragColor=vec4(vec2(128./255.),0,1);return;}
  vec2 uv=gl_FragCoord.xy/outputSize,stepSize=1./vec2(textureSize(source,0));

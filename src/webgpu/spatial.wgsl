@@ -16,7 +16,9 @@ override TAPS:f32=4.0;
 override QUANTIZE:bool=true;
 override SELECTIVE:bool=true;
 
+// Largest absolute channel of c: the step measure of the selective (per-channel) mode.
 fn peak(c:vec3f)->f32{return max(max(abs(c.r),abs(c.g)),abs(c.b));}
+// Rec.709 luma of c.
 fn lum(c:vec3f)->f32{return dot(c,vec3f(.2126,.7152,.0722));}
 
 // The filters for the pixel at gl_FragCoord fc of a size-texel frame. at(p) (texelFetch) and tex(uv)

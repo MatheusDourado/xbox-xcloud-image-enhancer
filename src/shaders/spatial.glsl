@@ -33,9 +33,13 @@ uniform float debandTaps;
 uniform bool quantize,selective;
 #endif
 out vec4 fragColor;
+// Largest absolute channel of c: the step measure of the selective (per-channel) mode.
 float peak(vec3 c){return max(max(abs(c.r),abs(c.g)),abs(c.b));}
+// Rec.709 luma of c.
 float lum(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+// texelFetch of source at pixel p, clamped to the texture edge.
 vec3 at(highp vec2 p){return texelFetch(source,clamp(ivec2(p),ivec2(0),textureSize(source,0)-1),0).rgb;}
+// Outputs the source after the spatial filters (cleanup, deband, chroma, detail, antialias), same size.
 void main(){
  highp vec2 p=gl_FragCoord.xy-.5;vec3 c=at(p), result=c;
  vec3 west=at(p-vec2(1,0)),east=at(p+vec2(1,0));

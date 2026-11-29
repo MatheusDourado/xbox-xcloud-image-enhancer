@@ -37,6 +37,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   if (!(typeof MediaStream === 'function' && stream instanceof MediaStream)) return false;
   return stream.getVideoTracks().some(t => t.readyState === 'live') && video.isConnected;
  }
+ // The stream's <video>: inside the media container first, else any video with a live WebRTC track.
  function findStream() {
   const inContainer = document.querySelectorAll('[data-testid="media-container"] video');
   for (const v of inContainer) if (isStream(v)) return v;
@@ -45,11 +46,13 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   return null;
  }
  let player = null, starting = null, style = null;
+ // Adds the host's <style> unless it is still in the document (hydration may drop it).
  function ensureStyle() {
   if (style?.isConnected) return;
   style = document.createElement('style');style.id = 'bxif-play-style';style.textContent = CSS;
   (document.head || document.documentElement).append(style);
  }
+ // Starts a WebGL2Player over video; without a GL context the video stays visible, else it is hidden.
  async function attach(video) {
   ensureStyle();
   const parent = video.parentElement;
@@ -67,6 +70,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   video.classList.add('bxif-play-source');
   setStreaming(true);
  }
+ // Destroys the current or starting player, shows the original video again and leaves the streaming state.
  function detach() {
   const p = player || starting;
   player = starting = null;
@@ -117,6 +121,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   }
   return this.probed;
  }};
+ // Refreshes the panel's diagnosis text and state while the panel is open.
  function showDiagnosis() {
   if (!diag || dialog.hidden) return;
   const d = diagnosis();
@@ -138,6 +143,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   + '<path d="M13 36h21a8.5 8.5 0 0 0 1.4-16.9A11.5 11.5 0 0 0 13.9 16.9 9.5 9.5 0 0 0 13 36z" fill="#fff"/>'
   + '<path d="M18.4 21.6h11.2c2.1 0 3.8 1.4 4.3 3.4l1.3 5.3c.5 1.9-1.8 3.2-3.2 1.9l-2.4-2.4h-11.2l-2.4 2.4c-1.4 1.3-3.7 0-3.2-1.9l1.3-5.3c.5-2 2.2-3.4 4.3-3.4z" fill="#0d0f12"/>'
   + '<path d="M18.5 24.3v3.6M16.7 26.1h3.6" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="29.8" cy="26.1" r="1.6" fill="#5DCAA5"/></svg>';
+ // v limited to [lo, hi].
  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
  // Free area for the widget's top left corner in a viewport (vw x vh) with safe-area insets.
  function bounds(vw, vh, inset) {
@@ -158,6 +164,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   const b = bounds(vw, vh, inset);
   return {side: x + SIZE / 2 < vw / 2 ? 'left' : 'right', y: b.y1 > b.y0 ? Math.round(clamp((y - b.y0) / (b.y1 - b.y0), 0, 1) * 1e4) / 1e4 : 0};
  }
+ // Saved widget position {side, y 0-1} from localStorage, or null when absent or invalid.
  function loadPos() {
   try {
    const p = JSON.parse(localStorage.getItem(POS_KEY));
@@ -165,6 +172,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   } catch {}
   return null;
  }
+ // Stores the widget position; storage errors are ignored.
  function savePos(p) { try { localStorage.setItem(POS_KEY, JSON.stringify(p)); } catch {} }
  let launcher = null, dialog = null, backdrop = null, body = null, diag = null, idleTimer = 0, streaming = false;
  let saved = loadPos(), safe = null, at = {x: 0, y: 0}, press = null, dragged = false, dragTimer = 0, outside = null, backdropTimer = 0;
@@ -182,7 +190,9 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   } catch {}
   return safe;
  }
+ // [width, height] of the viewport in CSS px.
  const viewport = () => [window.innerWidth || document.documentElement.clientWidth || 0, window.innerHeight || document.documentElement.clientHeight || 0];
+ // Places the launcher widget at (x, y) px and remembers it in at.
  function moveTo(x, y) { at = {x, y}; launcher.style.left = x + 'px'; launcher.style.top = y + 'px'; }
  // Saved spot, else the default for the state; recomputed after a resize or rotation, so it stays on screen.
  function layout() {
@@ -190,6 +200,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   const [vw, vh] = viewport(), p = place(saved || home(streaming), vw, vh, readSafe());
   moveTo(p.x, p.y);
  }
+ // Re-reads the safe-area insets and repositions the widget.
  function onResize() { safe = null; layout(); }
  // Tap toggles the panel; a move past DRAG px is a drag and never toggles it. The widget's pointer events stop
  // here, so the site never sees a touch on it.
@@ -200,6 +211,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   press = {id: e.pointerId, x0: e.clientX, y0: e.clientY, left: at.x, top: at.y, drag: false};
   try { launcher.setPointerCapture(e.pointerId); } catch {}
  }
+ // Drags the widget once the pointer moved DRAG px, clamped to the allowed bounds.
  function onMove(e) {
   e.stopPropagation();
   if (!press || e.pointerId !== press.id) return;
@@ -210,6 +222,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   const [vw, vh] = viewport(), b = bounds(vw, vh, readSafe());
   moveTo(clamp(press.left + dx, b.x0, b.x1), clamp(press.top + dy, b.y0, b.y1));
  }
+ // Ends a press; after a drag snaps the widget to the nearest side and saves the spot.
  function onUp(e) {
   e.stopPropagation();
   if (!press || e.pointerId !== press.id) return;
@@ -233,6 +246,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   else if (e.type === 'pointercancel') outside = null;
   else if (e.type === 'pointerup' && outside === e.pointerId) { outside = null; if (!dialog.hidden) toggle(false, true); }
  }
+ // Creates the launcher, the backdrop and the panel dialog once, with their pointer and key handlers.
  function build() {
   if (launcher) return;
   ensureStyle();
@@ -271,6 +285,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   if (!launcher.isConnected || !dialog.isConnected || !backdrop.isConnected) document.body.append(backdrop, launcher, dialog);
   showDiagnosis();
  }
+ // Opens or closes the panel; fromOutside keeps the backdrop briefly to swallow the tap's trailing events.
  function toggle(open = dialog?.hidden ?? true, fromOutside = false) {
   build();
   // The panel sets api.panelOpen itself while it is on screen (IntersectionObserver).
@@ -282,6 +297,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   if (open) { showDiagnosis(); api.mountControls(body); dialog.querySelector('button')?.focus(); }
   else { (player?.$video || launcher).focus?.({preventScroll: true}); wake(); }
  }
+ // Marks whether a stream is treated: widget state and spot, idle timer and diagnosis follow it.
  function setStreaming(on) {
   streaming = on;
   if (!document.body) return;
@@ -291,6 +307,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   if (!on) { clearTimeout(idleTimer); launcher.removeAttribute('data-idle'); } else wake();
   showDiagnosis();
  }
+ // Shows the widget again; while streaming it hides after 4 s idle with the panel closed.
  function wake() {
   if (!launcher) return;
   launcher.removeAttribute('data-idle');
@@ -308,6 +325,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   else if (e.key === 'Escape' && dialog && !dialog.hidden && !dialog.contains(e.target)) { e.preventDefault(); e.stopPropagation(); toggle(false); }
  }, true);
  let observer = null, timer = 0;
+ // Watches the DOM and scans every second for the stream's video.
  function start() {
   if (!document.documentElement) return;
   observer ??= new MutationObserver(queueScan);

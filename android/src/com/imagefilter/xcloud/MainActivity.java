@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
     // Page the bridge serves; file and clipboard calls are refused for any other site.
     private volatile String currentUrl = "";
 
+    /** Sets up the WebView (Chrome user agent, bridge, document-start scripts of both sites) and loads the start page. */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -123,7 +124,9 @@ public class MainActivity extends Activity {
 
     /** Panel bridge (window.BxAndroid): fixed display refresh rate and app info. */
     private final class Bridge {
+        /** Refresh rates the panel offers at the current resolution, as a JSON array. */
         @JavascriptInterface public String getRefreshRates() { return refreshRates; }
+        /** Refresh rate the user asked for (0 = system choice). */
         @JavascriptInterface public int getRefreshRate() { return prefs.getInt("refreshRate", 0); }
         /** Refresh rate the panel is running at right now, whatever was asked for. */
         @JavascriptInterface public double getDisplayHz() {
@@ -147,7 +150,9 @@ public class MainActivity extends Activity {
             }
             return -1;
         }
+        /** App version (BuildConfigInfo.VERSION). */
         @JavascriptInterface public String getAppInfo() { return BuildConfigInfo.VERSION; }
+        /** Saves the asked refresh rate (0 = system choice) and applies it on the UI thread. */
         @JavascriptInterface public void setRefreshRate(final int hz) {
             prefs.edit().putInt("refreshRate", Math.max(0, hz)).apply();
             runOnUiThread(new Runnable() { @Override public void run() { applyRefreshRate(hz); } });
@@ -194,6 +199,7 @@ public class MainActivity extends Activity {
                 return "";
             }
         }
+        /** Whether the current page is an https xbox.com site: guards the file and clipboard calls. */
         private boolean fromXbox() {
             Uri uri = Uri.parse(currentUrl);
             String host = uri.getHost();
@@ -273,6 +279,7 @@ public class MainActivity extends Activity {
                 + "\n})();";
     }
 
+    /** Reads an APK asset as UTF-8 text; throws when it is missing. */
     private String readAsset(String name) {
         try (InputStream input = getAssets().open(name)) {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -285,6 +292,7 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Immersive full screen: hides the status and navigation bars, shown transiently by a swipe. */
     private void hideSystemBars() {
         WindowInsetsController controller = Build.VERSION.SDK_INT >= 30 ? getWindow().getInsetsController() : null;
         if (controller != null) {
@@ -298,12 +306,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Hides the system bars again whenever the window regains focus. */
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) hideSystemBars();
     }
 
+    /** Swallows BACK coming from a gamepad so B never leaves the game. */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         // An unhandled gamepad B is turned into BACK by Android; it must not leave the game.
@@ -314,24 +324,28 @@ public class MainActivity extends Activity {
         return super.dispatchKeyEvent(event);
     }
 
+    /** BACK navigates the WebView history before leaving the app. */
     @Override
     public void onBackPressed() {
         if (webView.canGoBack()) webView.goBack();
         else super.onBackPressed();
     }
 
+    /** Saves the WebView state so a recreated activity restores the page. */
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         webView.saveState(outState);
     }
 
+    /** Flushes cookies to storage when the app goes to the background. */
     @Override
     protected void onPause() {
         super.onPause();
         CookieManager.getInstance().flush();
     }
 
+    /** Destroys the WebView with the activity. */
     @Override
     protected void onDestroy() {
         webView.destroy();

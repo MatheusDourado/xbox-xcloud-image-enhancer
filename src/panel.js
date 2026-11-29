@@ -6,6 +6,7 @@
 (() => {
  const api = window.BxImageFilter, settings = api.settings, status = api.status, doc = document;
  const VERSION = 'v10.2.4';
+ // True for a finite number (rejects null, NaN, Infinity and non-numbers).
  const num = v => typeof v === 'number' && Number.isFinite(v);
  const t = globalThis.BxI18n?.t || ((s, ...a) => s.replace(/\{(\d)\}/g, (m, i) => a[i] ?? m));
 
@@ -23,8 +24,11 @@
   } else el.append(doc.createTextNode(css));
  }
  const fmt = (v, d = 1) => num(v) ? v.toFixed(d).replace('.', globalThis.BxI18n?.decimal ?? ',') : '—';
+ // Milliseconds: one decimal below 9.95, whole number above; '—' when missing.
  const fmtMs = v => !num(v) ? '—' : Math.abs(v) < 9.95 ? fmt(v, 1) : String(Math.round(v));
+ // Rounded integer as text, or '—' when missing.
  const fmtInt = v => num(v) ? String(Math.round(v)) : '—';
+ // Rounded integer with the language's thousands separator, or '—' when missing.
  const fmtThousands = v => num(v) ? String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, globalThis.BxI18n?.thousands ?? '.') : '—';
  // Target cadence: 60 or 30 FPS, from the server clock, then the screen, then the received FPS.
  function target() {
@@ -40,6 +44,7 @@
   if (kind === 'decoder') return v === 'hardware' ? 'good' : v === 'software' ? 'bad' : 'none';
   if (kind === 'warn') return v === 'error' ? 'bad' : v === 'warn' ? 'ok' : v === 'info' ? 'info' : 'none';
   if (!num(v)) return 'none';
+  // lo: lower is better (≤g good, ≤o ok); hi: higher is better (≥g good, ≥o ok).
   const lo = (g, o) => v <= g ? 'good' : v <= o ? 'ok' : 'bad', hi = (g, o) => v >= g ? 'good' : v >= o ? 'ok' : 'bad';
   const T = c.T || 1000 / 60, N = c.N || 60;
   switch (kind) {
@@ -66,12 +71,14 @@
   return 'none';
  }
  const RANK = {none: 0, good: 1, info: 1, ok: 2, bad: 3};
+ // Worst of the given grades by RANK (bad > ok > good/info > none).
  function worst(...grades) { let w = 'none'; for (const g of grades) if (RANK[g] > RANK[w]) w = g; return w; }
  // Displayed grades: a worse grade shows after it was computed on 2 consecutive ticks (~1 s); a better
  // one, and to or from 'none', at once, so a recovered value is never painted bad (e.g. "0,0%" in red).
  // Call .tick() once per refresh; within a tick a key always returns the same grade.
  function createHysteresis() {
   const state = new Map(), memo = new Map();
+  // Displayed grade for key: holds a worsening until it repeats on the next tick; memoized per tick.
   const g = (key, grade) => {
    if (memo.has(key)) return memo.get(key);
    let s = state.get(key), out;
@@ -101,6 +108,7 @@
  function dropRate() {
   const s = [];
   return {
+   // Adds the cumulative drop counter d; returns drops per minute over the last 60 s (null if d is missing).
    push(d, now = Date.now()) {
     if (!num(d)) { s.length = 0; return null; }
     if (s.length && d < s[s.length - 1][1]) s.length = 0;
@@ -124,6 +132,7 @@
   const g = cv.getContext('2d');
   if (!g) return;
   const s = (cv._bxifScale || 1) * (o.scale || 1), max = 2.5 * T, pad = Math.max(1, Math.round(s));
+  // Canvas y for an interval in ms (clamped to 0..max; max at the top).
   const y = v => pad + (H - 2 * pad) * (1 - Math.min(v, max) / max), line = Math.max(1, Math.round(s));
   g.clearRect(0, 0, W, H);
   g.globalAlpha = o.dim ? .45 : 1;
@@ -134,6 +143,7 @@
   for (let i = start; i < list.length; i++) sorted.push(list[i]);
   sorted.sort((a, b) => a - b);
   const median = sorted[n >> 1], step = (W - line) / Math.max(1, count - 1), bad = o.bad || '#ff5f6d', ok = o.ok || '#ffcf5a';
+  // Canvas x of sample i: the newest sample sits at the right edge.
   const xAt = i => W - line / 2 - (n - 1 - i) * step;
   g.lineWidth = 1.5 * s; g.lineCap = 'butt';
   for (let i = 0; i < n; i++) {
@@ -158,6 +168,7 @@
  // Calls fn when devicePixelRatio changes (browser zoom, moving to another screen).
  function watchDpr(fn) {
   let mq = null;
+  // (Re)subscribes to a media query for the current devicePixelRatio, dropping the previous one.
   const arm = () => {
    try { mq?.removeEventListener('change', on); mq = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`); mq.addEventListener('change', on); } catch {}
   };
@@ -170,6 +181,7 @@
   diagnostic: {word: 'DIAGNÓSTICO', grade: 'info', tag: 'DIAG'}, filtered: {word: 'TRATANDO', grade: 'good', tag: ''},
   cas: {word: 'SÓ NITIDEZ', grade: 'ok', tag: 'NIT'}, original: {word: 'ORIGINAL', grade: 'ok', tag: 'ORIG'},
  };
+ // Header pill word and grade for the current state: error, waiting/idle, diagnostic or the comparison mode.
  function stateWord() {
   if (status.mode === 'error') return WORDS.error;
   if (!api.active) return status.mode === 'waiting' ? WORDS.waiting : WORDS.idle;
@@ -212,12 +224,14 @@
  }
  // Cached writes: touch the DOM only when the value changed.
  function setT(node, s) { if (node._bxifT !== s) { node._bxifT = s; node.textContent = s; } }
+ // Cached setAttribute: null/undefined/false removes it, true sets it empty; touches the DOM only on change.
  function setA(node, k, v) {
   const c = node._bxifA || (node._bxifA = {});
   if (c[k] === v) return;
   c[k] = v;
   if (v === null || v === undefined || v === false) node.removeAttribute(k); else node.setAttribute(k, v === true ? '' : v);
  }
+ // Cached style.setProperty: touches the DOM only when the value changed.
  function setS(node, prop, v) { const c = node._bxifS || (node._bxifS = {}); if (c[prop] !== v) { c[prop] = v; node.style.setProperty(prop, v); } }
  // Text made of parts [text, grade?]: one <span> per part, created only when the number of parts changes.
  function setParts(el, parts) {
@@ -470,8 +484,10 @@
  const phoneTier = (() => { try { return matchMedia('(max-height:500px)').matches; } catch { return false; } })();
  const ui = {open: {fluidez: true, nitidez: !phoneTier, ajuste: false, desempenho: false, ferramentas: false}};
  try { const s = JSON.parse(localStorage.getItem(UI_KEY)); if (s && typeof s.open === 'object') for (const k in ui.open) if (typeof s.open?.[k] === 'boolean') ui.open[k] = s.open[k]; } catch {}
+ // Persists the panel UI state (which sections are open) to localStorage.
  const saveUi = () => { try { localStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch {} };
 
+ // Creates an element: props set class/text/style/tabIndex or attributes (null/false skipped); kids are appended.
  function h(tag, props, ...kids) {
   const el = doc.createElement(tag);
   if (props) for (const k in props) {
@@ -488,7 +504,9 @@
  const controls = [], sections = [], heads = [], deferred = new Map(), pending = new Map();
  const G = createHysteresis(), drops = dropRate(), els = {};
  let lastSig = '', nav = '0';
+ // A setting's value as the user sees it: a heavy setting's pending (debounced) value, else the stored one.
  const settingValue = k => pending.has(k) ? pending.get(k).value : settings[k];
+ // Sets the input mode on data-nav: '1' keyboard/gamepad (focus rings shown), '0' pointer.
  function setNav(v) { if (nav === v) return; nav = v; if (root) root.dataset.nav = v; }
 
  // Never disable or hide the element holding focus: Better xCloud would jump to the next group.
@@ -496,8 +514,11 @@
   const a = doc.activeElement;
   if (a && a !== doc.body && el.contains(a)) deferred.set(el, fn); else { deferred.delete(el); fn(); }
  }
+ // Runs deferred disable/hide updates whose element no longer holds focus (next: element about to get it).
  function runDeferred(next) { for (const [el, fn] of deferred) if (!(next && el.contains(next))) { deferred.delete(el); fn(); } }
+ // Disables a control and marks its row data-disabled, deferred while the row holds focus.
  const setDisabled = (c, flag) => whenUnfocused(c.row, () => { c.input.disabled = flag; setA(c.row, 'data-disabled', flag || null); });
+ // Hides an element via data-hide, deferred while it holds focus.
  const setHidden = (el, flag) => whenUnfocused(el, () => setA(el, 'data-hide', flag || null));
 
  // Applies a setting. Better xCloud fires 'input' even at the clamp ends, and update() resets the GPU
@@ -511,6 +532,7 @@
   if (HEAVY.has(key)) pending.set(key, {value, timer: setTimeout(() => flush(key), 250)});
   afterCommit(key);
  }
+ // Applies a heavy setting's trailing pending value now and clears its timer.
  function flush(key) {
   const rec = pending.get(key);
   if (!rec) return;
@@ -520,13 +542,16 @@
  }
  // Presets, restore and suggestions replace values at once: a trailing commit must not undo them.
  function cancelPending() { for (const rec of pending.values()) clearTimeout(rec.timer); pending.clear(); }
+ // After a setting change: refreshes dependent controls, the HUD when relevant, the verdict and section summaries.
  function afterCommit(key) {
   updateDependents();
   if (key === 'hud' || key === 'hudPosition' || key === 'reset') api.hud?.update();
   verdict.dirty = true;
   if (lastSnap) updateSummaries(lastSnap);
  }
+ // Signature of the synced settings and renderer state; a change means the controls must re-sync.
  const sigOf = () => SYNC_KEYS.map(k => settings[k]).join('|') + '|' + api.diagnostic + '|' + status.desynchronized + '|' + (status.renderer ? status.renderer.active + status.renderer.state + status.renderer.reason : '');
+ // Re-syncs every control from settings; periodic skips the focused row (and then leaves the signature stale).
  function syncAll(periodic) {
   const a = doc.activeElement;
   let skipped = false;
@@ -541,12 +566,15 @@
   const el = h('div', {class: 'bxif-lab'}, tx, tg, sub ? h('span', {class: 'bxif-lab-sub', text: sub}) : null);
   return {el, tx, tag: tg, setTag(t, g) { setT(tg, t || ''); setA(tg, 'data-hide', t ? null : ''); setA(tg, 'data-g', g || null); }};
  }
+ // Builds a settings row: label, control, optional value cell and a hint line; returns {row, hint}.
  function makeRow(key, lab, ctl, extra = {}) {
   const hint = h('div', {class: 'bxif-hint'});
   const row = h('div', {class: 'bxif-row' + (extra.val ? ' bxif-has-val' : '') + (extra.stack ? ' bxif-stack' : ''), 'data-bxif-row': key}, lab.el, h('div', {class: 'bxif-ctl'}, ctl), extra.val || null, hint);
   return {row, hint};
  }
+ // Empty output line (data-bxif-out=name) appended to a row for status text.
  const out = (name, cls = 'bxif-out') => h('div', {class: cls, 'data-bxif-out': name});
+ // <input type=range> 0..max that backs a choice, slider or switch (focusable, tagged with key and kind).
  const rangeInput = (key, kind, label, max, step, cls = 'bxif-in') => {
   const input = h('input', {class: cls, type: 'range', min: '0', max: String(max), step: String(step), 'aria-label': label, 'data-bxif-key': key, 'data-bxif-kind': kind});
   input.tabIndex = 0;
@@ -579,6 +607,7 @@
    c.updateHint();
   }
   c.updateHint = () => setT(hint, reason || (o.hint ? o.hint(idx >= 0 ? values[idx] : get()) : ''));
+  // Selects option i (clamped): updates the input and display, then calls set with its value.
   function apply(i, e) { i = Math.max(0, Math.min(n - 1, i)); input.value = String(i); show(i); set(values[i], e); }
   // Better xCloud's 'input' does not bubble: listen on the input itself.
   input.addEventListener('input', e => { if (e.isTrusted === false) setNav('1'); apply(+input.value, e); });
@@ -611,17 +640,23 @@
   const lab = labelCell(o.label, o.tag);
   const {row, hint} = makeRow(o.key, lab, wrap, {val});
   const c = {key: o.key, input, row, lab, hint, v2, ghost, scale};
+  // Updates the slider's filled-track fraction (--p) from the input value.
   const fill = () => setS(wrap, '--p', String(+input.value / max));
+  // Shows the formatted value s in the value cell and as aria-valuetext.
   function text(s) { const t = o.fmt(s); setT(v1, t); setA(input, 'aria-valuetext', t); }
+  // Reads the input, converts it by scale to the setting value, shows and commits it.
   function fromInput(e) { fill(); const s = +input.value / scale; text(s); commit(o.key, s, e); }
   input.addEventListener('input', e => { if (e.isTrusted === false) setNav('1'); fromInput(e); });
   let g = null;
+  // Thumb width in px from the --bxif-thumb CSS variable (18 if unset).
   const thumbPx = () => parseFloat(getComputedStyle(wrap).getPropertyValue('--bxif-thumb')) || 18;
+  // Sets the value from pointer x within the track (thumb-centred), snapped to step; commits on change.
   function setAt(x, e) {
    const f = Math.min(1, Math.max(0, (x - g.r.left - g.th / 2) / Math.max(1, g.r.width - g.th)));
    const v = Math.round(f * max / step) * step;
    if (+input.value !== v) { input.value = String(v); fromInput(e); }
   }
+  // Begins a drag: captures the pointer, focuses the input and jumps to the pointer position.
   function startDrag(e) { g.drag = true; try { wrap.setPointerCapture(e.pointerId); } catch {} input.focus({preventScroll: true}); setAt(e.clientX, e); }
   wrap.addEventListener('pointerdown', e => {
    if (input.disabled || e.button > 0) return;
@@ -667,6 +702,7 @@
   const {row, hint} = makeRow(o.key, lab, sw);
   setT(hint, o.hint || '');
   const c = {key: o.key, input, row, lab, hint};
+  // Shows the switch on/off state (input value, pill, text and aria-valuetext).
   function show(on) { input.value = on ? '1' : '0'; setA(sw, 'data-on', on || null); const v = t(on ? 'Ligado' : 'Desligado'); setT(tx, v); setA(input, 'aria-valuetext', v); }
   const set = (on, e) => { show(on); o.set(on, e); };
   input.addEventListener('input', e => { if (e.isTrusted === false) setNav('1'); set(input.value === '1', e); });
@@ -679,6 +715,7 @@
   controls.push(c);
   return c;
  }
+ // <button> with a label span (b._label); variant 'sm out' adds bxif-btn-sm bxif-btn-out.
  function button(text, variant, onClick) {
   const label = h('span', {text});
   const b = h('button', {type: 'button', class: 'bxif-btn' + (variant ? ' bxif-btn-' + variant.split(' ').join(' bxif-btn-') : '')}, label);
@@ -686,6 +723,7 @@
   b.addEventListener('click', e => { if (e.isTrusted === false) setNav('1'); onClick?.(e); });
   return b;
  }
+ // Collapsible numbered panel section; open state is saved in ui.open, and opening runs s.update.
  function section(id, idx, title) {
   const sum = h('span', {class: 'bxif-sec-sum'});
   const head = h('button', {type: 'button', class: 'bxif-sec-head', 'aria-expanded': 'false', 'aria-controls': 'bxif-body-' + id},
@@ -701,6 +739,7 @@
   sections.push(s); heads.push(s);
   return s;
  }
+ // Collapsible sub-block inside a section (e.g. "Como funciona"); its state is not saved.
  function subSection(id, title, content) {
   const body = h('div', {class: 'bxif-about', id: 'bxif-body-' + id, 'data-hide': ''}, ...content);
   const head = h('button', {type: 'button', class: 'bxif-sub-head', 'aria-expanded': 'false', 'aria-controls': 'bxif-body-' + id}, h('span', {text: title}), h('i', {class: 'bxif-chev', 'aria-hidden': 'true'}));
@@ -727,12 +766,14 @@
   'temporal-cut': 'O corte vale até mudar a imagem: Religar mede de novo (a GPU pode não acompanhar), ou Aliviar GPU = Nunca. Sem ela, o antialiasing roda no passe espacial.', 'neural-float': 'A rede precisa de EXT_color_buffer_float; deixe Reconstrução neural em 0 neste aparelho.'};
  const natural = api.presets?.natural?.values || {};
 
+ // KPI cell for the live card: caption with grade dot, value + unit and a sub line.
  function kpi(name, cap) {
   const dot = h('i', {class: 'bxif-dot'}), dotWrap = h('span', {style: 'display:inline-flex'}, dot);
   const numEl = h('span'), unit = h('span', {class: 'bxif-unit'}), val = h('span', {class: 'bxif-kpi-val'}, numEl, unit), sub = h('span', {class: 'bxif-kpi-sub'});
   return {el: h('div', {class: 'bxif-kpi', 'data-bxif-out': name}, h('span', {class: 'bxif-kpi-cap'}, dotWrap, cap), val, sub), dotWrap, num: numEl, unit, val, sub};
  }
 
+ // Builds the whole panel DOM once: header, warnings, live card and sections 01–05.
  function build() {
   const r = h('div', {class: 'bxif-panel', 'data-bx-restoration': VERSION, role: 'group', 'aria-label': t('Tratamento de imagem'), 'data-nav': '0', 'data-tier': tierNow()});
   r.nearby = {loop: dir => (dir === 2 || dir === 4) ? (onSideKey(dir), true) : false};
@@ -777,6 +818,7 @@
   els.smooth = choice({key: 'smoothing', label: t('Suavidade'), opts: [[0, 'Auto'], [17, '17 ms'], [33, '33 ms'], [50, '50 ms']], hint: v => (v === 0 ? t('O navegador decide.') + ' ' : '') + t(smoothHint)});
   els.smoothOut = out('smoothing'); els.smooth.row.append(els.smoothOut);
   els.pipe = {};
+  // Pipeline cell (server/arrival/screen) with value and sub line, registered in els.pipe[k].
   const cell = (k, label) => { const v = h('span', {class: 'bxif-pipe-v'}), sub = h('span', {class: 'bxif-pipe-s'}); els.pipe[k] = {v, sub}; return h('div', {class: 'bxif-pipe-cell'}, h('span', {class: 'bxif-pipe-k', text: label}), v, sub); };
   els.pacingLine = h('div', {'data-bxif-out': 'pacing'}); els.fluLine = h('div', {'data-bxif-out': 'fluidity'});
   s1.body.append(els.verdict, flu.row, els.capture.row, els.smooth.row,
@@ -848,6 +890,7 @@
   els.gpu = h('div', {class: 'bxif-row bxif-stack', 'data-bxif-out': 'gpu'},
    h('div', {class: 'bxif-total bxif-x', style: 'margin-top:0'}, els.gpuCap = h('span', {text: t('Tratamento (GPU p95)')}), els.gpuText), els.gpuMeter, els.gpuNote, els.adaptation);
   els.latTotal = h('b'); els.latBar = h('div', {class: 'bxif-stackbar'}, h('span'), h('span'), h('span'), h('span'), h('span'));
+  // Latency legend entry: colour swatch, label and value span.
   const legend = key => { const v = h('span'); return {row: h('div', null, h('i', {class: 'bxif-sw-i'}), h('span', {text: key + ' '}), v), v}; };
   els.leg = [legend(t('Rede (RTT)')), legend(t('Buffer')), legend(t('Decodificação')), legend(t('Tratamento')), legend(t('Espera da Fluidez'))];
   els.latency = h('div', {class: 'bxif-row bxif-stack', 'data-bxif-out': 'latency'},
@@ -942,12 +985,14 @@
 
  /* ------------------------------ transient labels ------------------------------ */
  const flashes = new Set();
+ // Shows text on button b for ms, then restores back.
  function flashLabel(b, text, back, ms = 2000) {
   setT(b._label, text);
   clearTimeout(b._flash); flashes.add(b);
   b._flash = setTimeout(() => { flashes.delete(b); b._flash = 0; setT(b._label, back); }, ms);
  }
  let resetTimer = 0;
+ // Cancels the armed "Restaurar tratamento" confirmation and restores the button label.
  function disarm() { clearTimeout(resetTimer); resetTimer = 0; setA(els.reset, 'data-armed', null); setA(els.reset.lastChild, 'data-run', null); setT(els.reset._label, t('Restaurar tratamento')); }
  // Two presses within 4 s; focus stays on the button.
  function onReset() {
@@ -995,6 +1040,7 @@
   else if (now === want) setParts(els.desyncOut, want ? [[t('Ativo nesta sessão'), 'good']] : []);
   else setParts(els.desyncOut, [[t(want ? 'Liga na próxima sessão (reabra o jogo ou recarregue).' : 'Desliga na próxima sessão (reabra o jogo ou recarregue).'), 'lab']]);
  }
+ // Marks the active preset chip and shows its name/description (a focused chip's description wins).
  function updatePreset(focused) {
   if (focused !== undefined) els.chipFocus = focused;
   const active = api.preset(), p = api.presets[active];
@@ -1004,11 +1050,14 @@
   const f = els.chipFocus && api.presets[els.chipFocus];
   setT(els.presetDesc, t(f ? f.description : p ? p.description : 'Valores ajustados à mão. Escolha um perfil para voltar a um ponto medido.'));
  }
+ // Updates the header pill with the current state word and grade.
  function updateHeader() { const w = stateWord(); setT(els.pillWord, t(w.word)); setA(els.pill, 'data-g', w.grade); }
  // Errors first, then warnings with a fix one press away (they must never hide behind "+N"), then the
  // rest. The block is rebuilt only when the set of warnings changes; texts (e.g. the loss %) update in place.
  const ACTIONABLE = new Set(['output', 'renderer']);
+ // Sort rank for warnings: errors, then actionable ones, then warn, then info.
  const warnRank = w => w.level === 'error' ? 4 : ACTIONABLE.has(w.key) ? 3 : w.level === 'warn' ? 2 : 1;
+ // Moves focus to Better xCloud's renderer setting (video.player.type) next to the panel.
  function focusRenderer() {
   const row = root?.parentElement && [...root.parentElement.children].find(e => e.prefKey === 'video.player.type');
   if (!row) return;
@@ -1017,6 +1066,7 @@
   const t = wrap?.nearby?.focus instanceof HTMLElement ? wrap.nearby.focus : [...row.querySelectorAll('*')].find(e => e.tabIndex >= 0 && !e.disabled && visible(e));
   t?.focus();
  }
+ // Renders the warnings block (top 3 unless expanded) with fix buttons; force rebuilds even while focused.
  function updateWarnings(force) {
   const list = (status.warnings || []).slice().sort((a, b) => warnRank(b) - warnRank(a));
   const shown = els.warnsAll ? list : list.slice(0, 3);
@@ -1045,11 +1095,14 @@
    els.warns.append(els.warnMore);
   }
  }
+ // Parses status.resolution "w×h → ow×oh" into {w, h, ow, oh}, or null.
  function parseRes() { const m = /(\d+)\s*×\s*(\d+)\s*→\s*(\d+)\s*×\s*(\d+)/.exec(status.resolution || ''); return m ? {w: +m[1], h: +m[2], ow: +m[3], oh: +m[4]} : null; }
  const DEC_SHORT = {hardware: 'HW', software: 'CPU'};
+ // Appends graded stream parts (codec, decoder, bitrate, QP, loss) to parts, separated by ' · '.
  function netParts(s, parts) {
   const n = s.net;
   if (!n) return;
+  // Adds a ' · ' separator when parts is not empty.
   const sep = () => { if (parts.length) parts.push([' · ', 'dim']); };
   if (n.codec) { sep(); parts.push([n.codec, null]); }
   if (DEC_SHORT[n.decoder]) { sep(); parts.push([DEC_SHORT[n.decoder], G('dec-kind', s.gDecoder)]); }
@@ -1057,8 +1110,10 @@
   if (num(s.qp)) { sep(); parts.push(['QP ' + fmtInt(s.qp), G('qp', s.gQp)]); }
   if (num(n.lossPct)) { sep(); parts.push([t('perda {0}%', fmt(n.lossPct, 1)), G('loss', s.gLoss)]); }
  }
+ // Updates the live card: four KPIs, the interval sparkline and the resolution/stream meta line.
  function updateLive(s) {
   const k = els.k, on = s.on, p = s.p;
+  // Sets one KPI: value, unit, grade colour and sub line parts.
   const kp = (t, value, unit, g, subParts) => { setT(t.num, value); setT(t.unit, unit); setA(t.val, 'data-g', g); setA(t.dotWrap, 'data-g', g); setParts(t.sub, subParts); };
   kp(k.fps, on ? fmtInt(s.fps) : '—', '', on ? G('fps', s.gFps) : 'none', [[t('{0} FPS tratados', on ? fmtInt(status.fpsTreated) : '—'), null]]);
   kp(k.pacing, on && p ? '±' + fmt(p.deviationMs, 1) : '—', on && p ? 'ms' : '', on && p ? G('dev', s.gDev) : 'none', [['p95 ', null], [on && p ? fmtMs(p.p95Ms) : '—', on && p ? G('p95', s.gP95) : 'none']]);
@@ -1078,8 +1133,11 @@
   }
   setParts(els.meta, parts);
  }
+ // True when the compression adaptation is on, the mode is Tratada and it has a status.
  const adaptiveApplying = () => settings.adaptive && settings.mode === 'filtered' && !!status.adaptive;
+ // Elapsed measurement time as mm:ss, or '' when no measurement is running.
  function clock() { if (!els.measureAt) return ''; const t = Math.floor((Date.now() - els.measureAt) / 1000); return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); }
+ // Updates the one-line summary in each of the five section headers.
  function updateSummaries(s) {
   const [s1, s2, s3, s4, s5] = sections;
   const fl = settingValue('fluidity'), p = s.p;
@@ -1096,6 +1154,7 @@
   else if (api.diagnostic) { setParts(s5.sum, [[t('Diagnóstico ligado'), null]]); setA(s5.sum, 'data-g', 'info'); }
   else { setParts(s5.sum, [[t('Indicadores: {0}', t({off: 'desligados', compact: 'Compacto', full: 'Completo'}[settings.hud] || '')), null]]); setA(s5.sum, 'data-g', null); }
  }
+ // Updates section 01: capture and buffer lines, refresh rate, the oscillation pipeline and pacing lines.
  function updateFluidez(s) {
   const fl = settingValue('fluidity'), cap = s.cap, n = s.net;
   if (fl === 'off') setParts(els.captureOut, []);
@@ -1129,6 +1188,7 @@
   } else setParts(els.fluLine, []);
   setA(els.fluLine, 'data-hide', f ? null : '');
  }
+ // Updates section 02: output resolution line, the adaptation readout and the QP meter.
  function updateNitidez(s) {
   setParts(els.outputOut, [[status.resolution || '—', null], [num(status.display) && status.display > 0 ? ' · ' + t('vídeo na tela {0}p', status.display) : '', 'lab']]);
   setA(els.outputOut, 'data-hide', s.on && status.resolution ? null : '');
@@ -1146,6 +1206,7 @@
   else setA(els.qpPos, 'data-hide', '');
  }
  const NEURAL_TAG = {cut: ['Cortada', 'ok'], 'no-float': ['Sem float', 'ok'], running: ['Rodando', 'good']};
+ // Updates section 03: neural/antialias/temporal tags and each slider's adapted value (→ x%, ghost notch).
  function updateAjuste() {
   const applying = adaptiveApplying(), k = status.adaptive?.scales || {}, nt = NEURAL_TAG[status.neural] || ['EXP', null];
   els.treat.neural.lab.setTag(nt[0] === 'EXP' ? nt[0] : t(nt[0]), nt[1]);
@@ -1163,6 +1224,7 @@
    } else { setA(c.v2, 'data-hide', ''); setA(c.ghost, 'data-hide', ''); }
   }
  }
+ // Updates section 04: GPU meter (timer or fence estimate), budget cuts, latency bar and stream stats.
  function updateDesempenho(s) {
   const L = settings.gpuBudget || 10, gpuG = G('gpu', s.gGpu);
   els.budget.updateHint();
@@ -1205,6 +1267,7 @@
    ...(s.qpEst !== null ? [[' · QP ', 'lab'], ['≈' + fmtInt(s.qpEst) + ' ' + t('(pela taxa de bits)'), G('qp', grade('qp', s.qpEst))]] : [[' · QP ', 'lab'], [fmtInt(s.qp), G('qp', s.gQp)]])]);
   setParts(els.drops, [[t('Decodificador (1 s):') + ' ', 'lab'], [t('{0} descartados', fmtInt(n.framesDropped)), n.framesDropped > 0 ? 'ok' : null], [' · ', 'lab'], [t('{0} congelamentos', fmtInt(n.freezes)), n.freezes > 0 ? 'ok' : null]]);
  }
+ // Updates section 05's measurement button label and status line (with elapsed time).
  function updateMeasure() {
   setT(els.measureStart._label, t(api.measuring ? 'Reiniciar medição' : 'Iniciar medição'));
   setParts(els.measureLine, [[api.measuring ? t('Medindo · {0}', clock() || '…') : t(els.measureMsg || 'Pronta'), api.measuring ? 'ok' : 'lab']]);
@@ -1212,6 +1275,7 @@
 
  /* ------------------------------ Android refresh rate ------------------------------ */
  const refreshNow = () => { try { return Number(window.BxAndroid?.getRefreshRate?.()) || 0; } catch { return 0; } };
+ // Display refresh rates (Hz) the Android app reports, or [] without the bridge.
  const refreshRates = () => { try { return JSON.parse(window.BxAndroid.getRefreshRates()).map(Number).filter(v => v > 0); } catch { return []; } };
  // Added lazily after Suavidade on the first tick that sees the app bridge.
  function ensureRefreshRow() {
@@ -1220,7 +1284,9 @@
   if (!values.includes(cur)) values.push(cur);
   let last = cur;
   els.refresh = choice({key: 'refreshRate', label: t('Taxa da tela'), tag: 'APP', opts: values.map(v => [v, v ? v + ' Hz' : t('Sistema')]), get: refreshNow,
+   // Asks the Android app for refresh rate v (0 = system) and re-evaluates the verdict.
    set: v => { if (v === last) return; last = v; try { window.BxAndroid.setRefreshRate(v); } catch {} verdict.dirty = true; },
+   // Hint: 60/120 Hz are multiples of 30/60 FPS; 90 Hz misaligns the pacing.
    hint: () => t('60 ou 120 Hz são múltiplos de 30/60 FPS e evitam tremulação; 90 Hz desalinha o ritmo.')});
   els.refreshOut = out('refresh'); els.refresh.row.append(els.refreshOut);
   els.smooth.row.after(els.refresh.row);
@@ -1228,6 +1294,7 @@
 
  /* ------------------------------ verdict (section 01) ------------------------------ */
  const verdict = {shown: null, cand: null, action: null, dirty: true};
+ // Picks the Fluidez verdict for snapshot s: {text, g: grade, a?: suggested action {label, fn}}.
  function evaluate(s) {
   const fl = settingValue('fluidity'), act = (label, fn) => ({label, fn});
   const turnOn = act(t('Ligar Fluidez'), e => commit('fluidity', 'balanced', e));
@@ -1285,6 +1352,7 @@
    row?.setAttribute('data-bxif-note', t('Substituída pela Nitidez do Tratamento de imagem'));
   } catch {}
  }
+ // Sets --bxif-sticky to the height of Better xCloud's sticky game selector (+ tips) so focus scrolls clear it.
  function readSticky() {
   try {
    // The sticky game selector, plus its tips line when Better xCloud shows it (per-game profile).
@@ -1295,19 +1363,24 @@
  }
  const MQ = {phone: '(max-height:500px)', couch: '(min-height:900px)'};
  let mqs = null;
+ // Screen tier from media queries: 'phone' (≤500 px tall), 'couch' (≥900 px) or 'regular'.
  function tierNow() { try { return matchMedia(MQ.phone).matches ? 'phone' : matchMedia(MQ.couch).matches ? 'couch' : 'regular'; } catch { return 'regular'; } }
+ // Once: updates data-tier and the sparkline on tier or devicePixelRatio changes.
  function watchTier() {
   if (mqs) return;
+  // Re-applies the tier and resizes the sparkline.
   const on = () => { if (root) root.dataset.tier = tierNow(); resizeSpark(); };
   try { mqs = [matchMedia(MQ.phone), matchMedia(MQ.couch)]; for (const m of mqs) m.addEventListener('change', on); } catch { mqs = []; }
   watchDpr(resizeSpark);
  }
  let sparkSize = null, ro = null;
+ // Resizes the sparkline backing store to its CSS size and redraws it.
  function resizeSpark() {
   if (!sparkSize || !els.spark) return;
   sizeCanvas(els.spark, sparkSize.w, sparkSize.h);
   if (lastSnap) drawSparkline(els.spark, status.intervals, {count: 240, T: lastSnap.T, dim: !lastSnap.on});
  }
+ // Once: observes the sparkline's size and resizes it on change.
  function watchSpark() {
   if (ro || typeof ResizeObserver !== 'function') return;
   ro = new ResizeObserver(entries => {
@@ -1320,6 +1393,7 @@
 
  /* ------------------------------ lifecycle ------------------------------ */
  let timer = 0, visible = false, tickN = 0, io = null;
+ // One 2 Hz tick: snapshot, re-sync settings changed elsewhere, then header, live card, verdict, open sections.
  function refresh() {
   tickN++;
   G.tick();
@@ -1340,12 +1414,14 @@
   timer = setTimeout(loop, 500);
   try { refresh(); } catch (error) { console.warn('[BxImageFilter panel]', error); }
  }
+ // Starts the 2 Hz loop when the panel becomes visible.
  function start() {
   if (visible) return;
   visible = true; api.panelOpen = true;
   readSticky(); watchSpark();
   loop();
  }
+ // Stops the loop: flushes pending settings, clears flashes and the reset confirm, drops the sparkline observer.
  function stop() {
   visible = false; api.panelOpen = false;
   clearTimeout(timer); timer = 0;
@@ -1356,6 +1432,7 @@
   if (resetTimer) disarm(); else if (els.reset) setT(els.reset._label, t('Restaurar tratamento'));
   ro?.disconnect(); ro = null;
  }
+ // Starts/stops the loop as the panel enters/leaves the viewport (starts at once without IntersectionObserver).
  function observe() {
   io?.disconnect();
   if (typeof IntersectionObserver !== 'function') { start(); return; }
@@ -1367,6 +1444,7 @@
  }
  // Input method: the focus ring only for keyboard/gamepad (Better xCloud sets html[data-active-input]).
  let watching = false, lastPointer = -1e9;
+ // Once: tracks pointer vs keyboard/gamepad input for focus rings; stops/resumes on pagehide/pageshow.
  function watchInput() {
   if (watching) return;
   watching = true;

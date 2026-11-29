@@ -35,6 +35,15 @@ android/build.sh           # APK (Linux; ver android/README.md)
 
 Ferramentas: Node 22, `uv` (traz Python 3.12, `uvx ruff`), `npx` (Biome). LSP para agentes: `npm i -g --prefix ~/.local typescript-language-server typescript pyright` (`~/.local/bin` no PATH; sem sudo) + plugins `typescript-lsp` e `pyright-lsp` do marketplace oficial do Claude Code.
 
+Configuração de agentes deste projeto (só vale aqui): grafo de código no MCP `codebase-memory` (`.mcp.json` e `.codex/config.toml`). Ele se reindexa sozinho enquanto o servidor roda. Para forçar: `codebase-memory-mcp cli index_repository '{"repo_path":"<raiz>"}'`. Os arquivos gerados ficam fora do grafo (`.cbmignore`).
+
+**Navegar pelo grafo, não pelo arquivo inteiro:**
+1. `search_graph` acha a função e traz a docstring, que diz o que ela faz.
+2. `trace_path` mostra quem chama e o que ela chama.
+3. `get_code_snippet` lê só aquela função.
+
+Abra o arquivo inteiro só quando a mudança pedir. **Toda função nova ou alterada ganha uma linha de comentário logo acima** (`//` em JS/GLSL/WGSL, `/** */` em Java, docstring em Python), em inglês: o que faz e o porquê que não é óbvio. O grafo guarda esse comentário como docstring. RTK por hook (`.claude/settings.json` e `.codex/hooks.json`); para ver a saída integral, use `rtk proxy <cmd>`. Agentes `architect` e `security-auditor` só leem; `qa-tester` só edita testes. A fonte é `.claude/agents/`; depois de editar, gere `.codex/agents/` com `~/ai-dev-toolkit/sync.sh .`.
+
 ## Esteira
 
 1. **Entender**: pedido novo ou ambíguo começa por brainstorming; design em `docs/superpowers/specs/AAAA-MM-DD-<tema>-design.md`.

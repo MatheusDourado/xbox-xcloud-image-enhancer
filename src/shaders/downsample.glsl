@@ -8,6 +8,7 @@ precision highp sampler2D;
 uniform sampler2D source;
 uniform vec2 outputSize;
 out vec4 fragColor;
+// Outputs the 4-tap box average of the source at outputSize (quarter-size input of the motion search).
 void main(){
  vec2 size=vec2(textureSize(source,0)),center=gl_FragCoord.xy/outputSize*size;
  vec3 sum=vec3(0);

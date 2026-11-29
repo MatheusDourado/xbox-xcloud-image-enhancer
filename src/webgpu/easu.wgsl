@@ -20,12 +20,17 @@
 // THE SOFTWARE.
 struct Params {outputSize:vec2f, pad:vec2f};
 @group(0) @binding(0) var<uniform> u:Params;
+// 1/x with x floored at 1e-8, so a zero denominator never yields inf.
 fn safeRcp(x:f32)->f32{return 1./max(x,1e-8);}
+// inverseSqrt(x) with x floored at 1e-8.
 fn safeRsq(x:f32)->f32{return inverseSqrt(max(x,1e-8));}
+// Component-wise minimum of three colors.
 fn min3(a:vec3f,b:vec3f,c:vec3f)->vec3f{return min(a,min(b,c));}
+// Component-wise maximum of three colors.
 fn max3(a:vec3f,b:vec3f,c:vec3f)->vec3f{return max(a,max(b,c));}
 // No textureGather on the GL side: each texel once (RGB), split per channel in gather order.
 struct Gather {r:vec4f, g:vec4f, b:vec4f};
+// textureGather of R, G and B for the 2x2 texels around uv, from four texel loads (GL frame).
 fn gatherRGB(uv:vec2f)->Gather{let p=vec2i(floor(uv*vec2f(sourceSize())-.5));
  let t0=fetchGL(p+vec2i(0,1)).rgb;let t1=fetchGL(p+vec2i(1,1)).rgb;let t2=fetchGL(p+vec2i(1,0)).rgb;let t3=fetchGL(p).rgb;
  return Gather(vec4f(t0.r,t1.r,t2.r,t3.r),vec4f(t0.g,t1.g,t2.g,t3.g),vec4f(t0.b,t1.b,t2.b,t3.b));}
@@ -56,6 +61,7 @@ fn setF(dir:ptr<function,vec2f>,len:ptr<function,f32>,pp:vec2f,biS:bool,biT:bool
  lenY=saturate(abs(dirY)*lenY);lenY*=lenY;
  *dir+=vec2f(dirX*w,dirY*w);
  *len+=lenX*w;*len+=lenY*w;}
+// FSR 1 EASU: 12-tap edge-adaptive upscaled color of output pixel ip, deringed to the 2x2 min/max.
 fn easu(ip:vec2f,con0:vec4f,con1:vec4f,con2:vec4f,con3:vec4f)->vec3f{
  var pp=ip*con0.xy+con0.zw;
  let fp=floor(pp);
@@ -107,6 +113,7 @@ fn easu(ip:vec2f,con0:vec4f,con1:vec4f,con2:vec4f,con3:vec4f)->vec3f{
  tapF(&acc,vec2f(0,2)-pp,dir,len2,lob,clp,vec3f(zzon.r.w,zzon.g.w,zzon.b.w));
  // Normalize and dering.
  return min(max4,max(min4,acc.xyz*vec3f(safeRcp(acc.w))));}
+// Outputs the EASU-upscaled source color at outputSize.
 @fragment fn fs(@builtin(position) position:vec4f)->@location(0) vec4f{
  let size=vec2f(sourceSize());let scale=size/u.outputSize;
  let con0=vec4f(scale,.5*scale-.5);let con1=vec4f(1./size,vec2f(1,-1)/size);let con2=vec4f(vec2f(-1,2)/size,vec2f(1,2)/size);let con3=vec4f(vec2f(0,4)/size,0,0);

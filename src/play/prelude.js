@@ -13,6 +13,7 @@ var STATES = {currentStream: {peerConnection: null}};
  // The stream's connection is the one that receives a video track (WebRtcStreamV1 ontrack). Runs at
  // document-start, before the site's webrtc-adapter captures the constructor.
  class TrackedPeerConnection extends Native {
+  // Takes the stream slot when none is open; a connection that receives a video track takes it over.
   constructor(...args) {
    super(...args);
    const current = STATES.currentStream.peerConnection;
@@ -47,7 +48,9 @@ var BxPlayStream = (() => {
  const QHD = {width: 2560, height: 1440, alias: '1440'}, DIMENSIONS = '/streaming/characteristics/dimensionschanged', ASK = 'userRequestedResolutionUpdate';
  // Per queried object: {on: preventDrops latched at its first read, streams: Map(stats id → {frames, real, out})}.
  const sessions = new WeakMap();
+ // Current userscript settings (empty object before they load).
  const prefs = () => window.BxImageFilter?.settings || {};
+ // True for a fetch Request object.
  const isRequest = v => typeof Request === 'function' && v instanceof Request;
  // Body (JSON text) and x-ms-device-info (JSON text or null) of the play request, declaring osName.
  function rewritePlay(body, deviceInfo, osName, width = 1920, height = 1080) {
@@ -95,6 +98,7 @@ var BxPlayStream = (() => {
  }
  // Native getStats per patched prototype: realStats calls it, so the adapter never sees the capped values.
  const natives = new Map();
+ // Patches proto.getStats to cap decode time when preventDrops is on; keeps the native in natives.
  function wrapStats(proto) {
   const current = proto?.getStats;
   if (typeof current !== 'function') return;
@@ -119,10 +123,12 @@ var BxPlayStream = (() => {
   getStats.bxNative = native;
   proto.getStats = getStats;
  }
+ // getStats of target through the native method, bypassing the cap.
  function realStats(target) {
   for (const [proto, native] of natives) if (proto.isPrototypeOf(target)) return native.call(target);
   return target.getStats();
  }
+ // Sends the play request with osName and display rewritten in body and x-ms-device-info; unchanged on error.
  async function playRequest(self, input, init, resolution, osName) {
   const req = isRequest(input) ? input : null;
   try {
@@ -140,6 +146,7 @@ var BxPlayStream = (() => {
  }
  const nativeFetch = window.fetch?.bxNative || window.fetch;
  if (typeof nativeFetch === 'function' && !window.fetch.bxNative) {
+  // fetch wrapper: a POST to /sessions/cloud/play goes through playRequest when a stream resolution is set.
   const fetch = function fetch(input, init) {
    const resolution = prefs().streamResolution, osName = OS[resolution];
    if (osName) {
@@ -173,6 +180,7 @@ var BxPlayStream = (() => {
  if (typeof nativeSend === 'function' && !channelProto.send.bxNative) {
   // asked: control channels that already carried the alias; wanted: dimensions went out and the alias is still owed.
   const asked = new WeakSet();let control = null, wanted = false;
+  // RTCDataChannel.send wrapper for 1440p: rewrites dimensions/alias messages and sends the alias if the site did not.
   const send = function send(data) {
    if (prefs().streamResolution !== '1440p' || this == null) return nativeSend.apply(this, arguments);
    const label = this.label;if (label === 'control') control = this;

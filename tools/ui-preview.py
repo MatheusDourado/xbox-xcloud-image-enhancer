@@ -21,6 +21,7 @@ PAGE = ROOT / 'output/playwright/ui-preview.html'
 
 
 def better_xcloud_css():
+    """Better xCloud's CSS extracted from script.js, without the remote font."""
     source = (ROOT / 'script.js').read_text()
     start = source.index("function addCss() {let css = '") + len("function addCss() {let css = '")
     end = source.index("';if (getGlobalPref(\"ui.reduceAnimations\"))", start)
@@ -31,6 +32,7 @@ def better_xcloud_css():
 
 
 def webgl2_player():
+    """Source of Better xCloud's WebGL2Player class, cut from script.js."""
     source = (ROOT / 'script.js').read_text()
     a = source.index('class WebGL2Player')
     return source[a:source.index('class VideoPlayer', a)]
@@ -182,6 +184,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden}
 
 
 def write_page(lang='pt-BR'):
+    """Writes output/playwright/ui-preview.html with the UI in the given language."""
     stats = ('<div class="bx-stats-bar bx-gone" data-position="top-right" data-stats="[time][fps][ping][dt][btr][pl]">'
              + ''.join(f'<div class="bx-stat-{k}"><label>{k.upper()}</label><span>{v}</span></div>'
                        for k, v in [('time', '00:12:41'), ('fps', '60'), ('ping', '24ms'), ('dt', '4.1ms'), ('btr', '16.2 Mbps'), ('pl', '0 (0.00%)')]) + '</div>')
@@ -240,6 +243,7 @@ def shots():
 
 
 def main():
+    """Writes the page and takes the screenshots; returns 1 when a page reported errors."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--out', default=str(ROOT / 'output/playwright/ui-shots'))
     parser.add_argument('--only', help='Comma-separated screenshot names')

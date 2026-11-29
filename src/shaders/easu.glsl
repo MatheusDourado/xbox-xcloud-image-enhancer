@@ -2,7 +2,9 @@
 precision highp float;
 precision highp sampler2D;
 uniform sampler2D source;uniform vec2 outputSize;out vec4 fragColor;
+// 1/x with x floored at 1e-8, so a zero denominator never yields inf.
 float safeRcp(float x){return 1./max(x,1e-8);}float safeRsq(float x){return inversesqrt(max(x,1e-8));}
+// Clamps x to [0,1] (HLSL saturate, used by the FSR port).
 float saturate(float x){return clamp(x,0.,1.);}vec3 min3(vec3 a,vec3 b,vec3 c){return min(a,min(b,c));}vec3 max3(vec3 a,vec3 b,vec3 c){return max(a,max(b,c));}
 // WebGL2 has no textureGather. Fetch each texel once (RGB) and split channels in gather order.
 void gatherRGB(vec2 uv,out vec4 r,out vec4 g,out vec4 b){ivec2 size=textureSize(source,0);ivec2 p=ivec2(floor(uv*vec2(size)-.5));
@@ -104,6 +106,7 @@ void gatherRGB(vec2 uv,out vec4 r,out vec4 g,out vec4 b){ivec2 size=textureSize(
   lenY*=lenY;
   len+=lenY*w;}
 //------------------------------------------------------------------------------------------------------------------------------
+ // FSR 1 EASU: writes into pix the 12-tap edge-adaptive upscaled color of output pixel ip, deringed.
  void FsrEasuF(
  out vec3 pix,
  vec2 ip, // Integer pixel position in output.
@@ -220,6 +223,7 @@ void gatherRGB(vec2 uv,out vec4 r,out vec4 g,out vec4 b){ivec2 size=textureSize(
 //------------------------------------------------------------------------------------------------------------------------------
   // Normalize and dering.
   pix=min(max4,max(min4,aC*vec3(safeRcp(aW))));}
+// Outputs the EASU-upscaled source color at outputSize (FSR constants derived from the two sizes).
 void main(){vec2 size=vec2(textureSize(source,0)),scale=size/outputSize;
  vec4 con0=vec4(scale,.5*scale-.5),con1=vec4(1./size,vec2(1,-1)/size),con2=vec4(vec2(-1,2)/size,vec2(1,2)/size),con3=vec4(vec2(0,4)/size,0,0);
  vec3 c;FsrEasuF(c,gl_FragCoord.xy-.5,con0,con1,con2,con3);fragColor=vec4(c,1);}

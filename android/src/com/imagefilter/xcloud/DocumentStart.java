@@ -12,8 +12,10 @@ import org.chromium.support_lib_boundary.WebViewProviderFactoryBoundaryInterface
  * called directly to avoid the AndroidX dependency.
  */
 final class DocumentStart {
+    /** Not instantiable: static helpers only. */
     private DocumentStart() {}
 
+    /** Registers script as a document-start script for origins; false when this WebView lacks the feature. */
     static boolean add(WebView webView, String script, String[] origins) {
         try {
             ClassLoader loader = WebView.getWebViewClassLoader();
@@ -34,6 +36,7 @@ final class DocumentStart {
         }
     }
 
+    /** Wraps a Chromium boundary object (InvocationHandler) as the given support-library interface. */
     @SuppressWarnings("unchecked")
     private static <T> T proxy(Class<T> type, InvocationHandler handler) {
         return (T) Proxy.newProxyInstance(DocumentStart.class.getClassLoader(), new Class<?>[]{type}, handler);
