@@ -2,15 +2,11 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
 
+// The frame-rate cap of our canvas player (src/player.js).
 function playerClock(){
- const source=fs.readFileSync('better-xcloud-image-filter.user.js','utf8');
- const start=source.indexOf('class BaseCanvasPlayer'),end=source.indexOf('class ',start+10);
  let now=0;
- const context={BaseStreamPlayer:class {},performance:{now:()=>now}};
- vm.createContext(context);vm.runInContext(source.slice(start,end)+';globalThis.Player=BaseCanvasPlayer;',context);
- // The integration patch must also be present in the shipped userscript.
- const patch=source.match(/\/\* BEGIN FRAME PACING \*\/([\s\S]*?)\/\* END FRAME PACING \*\//);
- if(patch)vm.runInContext(patch[1],context);
+ const context={performance:{now:()=>now}};
+ vm.createContext(context);vm.runInContext(fs.readFileSync('src/player.js','utf8')+';globalThis.Player=BaseCanvasPlayer;',context);
  const player=Object.create(context.Player.prototype);
  return {player,at(time){now=time;return player.shouldDraw();}};
 }

@@ -1,7 +1,6 @@
 // play.xbox.com host, part 1 (before Better xCloud's player classes and the treatment).
 // The new site has no Better xCloud: this supplies the few names the reused WebGL2Player and the
 // adapter (image-filter.js) read, and records the WebRTC connection for telemetry and Suavização.
-const BxLogger = {info() {}, warning() {}, error: (tag, ...args) => console.warn('[BxImageFilter]', tag, ...args)};
 // WebGL2Player asks for video.player.powerPreference; the adapter checks typeof for the others.
 function getStreamPref(key) { return key === 'video.player.powerPreference' ? 'default' : undefined; }
 // Same shape the adapter reads on the old site (STATES.currentStream.peerConnection). var: the adapter

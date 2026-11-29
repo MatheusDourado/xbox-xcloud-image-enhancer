@@ -62,11 +62,6 @@ Path('better-xcloud-image-filter.user.js').write_text(source,encoding='utf-8',ne
 # play.xbox.com: Better xCloud 6.7.x does not run on the new site. A separate userscript binds the same
 # treatment straight to the stream's <video> (docs/play-xbox-com.md), reusing upstream's canvas player
 # classes unchanged (MIT) so the adapter patches the same WebGL2Player.
-def between(start,end):
-    assert upstream.count(start)==1 and upstream.count(end)==1
-    a=upstream.index(start);b=upstream.index(end,a)
-    return upstream[a:b].rstrip()+'\n'
-players=between('class BaseStreamPlayer {','class WebGPUPlayer extends BaseCanvasPlayer')+between('class WebGL2Player extends BaseCanvasPlayer',marker)
 play_header='''// ==UserScript==
 // @name         xCloud Image Filter — play.xbox.com (experimental)
 // @namespace    xcloud-image-filter
@@ -82,6 +77,6 @@ play_header='''// ==UserScript==
 // ==/UserScript==
 "use strict";
 '''
-play=play_header+Path('src/play/prelude.js').read_text(encoding='utf-8')+players+bundle+'\n'+Path('src/frame-pacing.js').read_text(encoding='utf-8')+'\n'+'\n'.join(Path('src/'+n).read_text(encoding='utf-8') for n in ('image-filter.js','panel.js','hud.js','play/host.js'))
+play=play_header+Path('src/play/prelude.js').read_text(encoding='utf-8')+Path('src/player.js').read_text(encoding='utf-8')+bundle+'\n'+'\n'.join(Path('src/'+n).read_text(encoding='utf-8') for n in ('image-filter.js','panel.js','hud.js','play/host.js'))
 Path('xcloud-image-filter-play.user.js').write_text(play,encoding='utf-8',newline='\n')
 print('Built userscript v10.2.6, play.xbox.com userscript and shared player bundle')
