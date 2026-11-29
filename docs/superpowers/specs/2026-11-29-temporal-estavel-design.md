@@ -87,3 +87,24 @@ Valores finais de `(a, b)` e de `kParado`, a forma exata da fixture e o texto do
 ## Trilha de frame time (próxima)
 
 Na corrida 1, a espera da Fluidez (`auto`) tem p50 de 13–16 ms e é um custo de latência. As travadas da tela acompanham as chegadas da rede (arrival p95 de ~41 ms a 30 FPS) e não o tratamento. Investigar a Fluidez e as travadas fica numa spec própria, depois desta.
+
+## Adendo: fusão no passe espacial (2026-11-29)
+
+Medição no Poco que motivou o adendo:
+- **Corrida 5:** o passe separado de vetor zero custa +2,9 ms.
+- **Corrida 6:** um passe que só copia para o histórico float já custa ~2 ms.
+
+O custo, portanto, é o passe extra de tela cheia e não a conta.
+
+Design:
+- **Plano.** Com Estabilidade e passe espacial no mesmo quadro, `framePlan` põe `temporal` (força) em `plan.spatial`, e o perfil da variante ganha `temporal` (define `SPATIAL_TEMPORAL` / override `TEMPORAL`).
+  - O passe espacial escreve no histórico float em ping-pong (`history0`/`history1`) e não roda o passe `temporal` separado.
+  - Sem passe espacial no plano, o passe separado continua.
+  - `quantize` fica falso com a fusão, porque o alvo é float.
+- **Mistura**, no fim do spatial e antes do dither:
+  - `old` = histórico no pixel, preso em `[min(lo, result) - .004, max(hi, result) + .004]`, onde `lo`/`hi` vêm da cruz do quadro bruto;
+  - mudança local = `|lum(tenda(source) - tenda(history))| / 4`;
+  - discordância = `|lum(old - result)|`;
+  - pesos e limiares iguais aos do passe separado.
+- **WebGPU.** Com fusão, o spatial roda o pipeline de fragmento com layout `multi` (histórico em `t1`) e não o de compute.
+- **Aceite.** A fixture do `quality-harness` passa pelo caminho fundido (ela tem Detalhe 0,2). A bancada real fica dentro de 5% dos números do passe separado. No Poco, Δ ≤ 1 ms.

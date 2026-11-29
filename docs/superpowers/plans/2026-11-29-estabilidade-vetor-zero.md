@@ -119,3 +119,21 @@ Só se o Task 4 medir mais de 1 ms. Tem spec curta e plano próprios antes de qu
 - [ ] **Step 1: Atualizar a documentação.** Em `docs/api-imagefilter.md`, linha de `temporal`: a Estabilidade estabiliza área parada e lisa sem busca de movimento. Atualizar também qualquer menção a `motion`/`cut`/`downsample` em `docs/` fora de `historico/` (`git grep -n "motion.glsl\|downsample"`).
 - [ ] **Step 2:** `tools/check.sh completo`. Esperado: tudo verde.
 - [ ] **Step 3:** revisão do branch (agente `caveman:cavecrew-reviewer` ou `code-review`), PR com o template, CI verde. O merge fica com o usuário.
+
+## Task 5 detalhado (fusão; ativado pela corrida 5 com +2,9 ms)
+
+Spec: seção "Adendo: fusão no passe espacial".
+
+- [ ] **5.1 Teste Node.** Criar `temporal fuses into the spatial pass`: com `{temporal:.5, deband:.6}`, a sequência é `upload,spatial@...` sem `temporal`. O draw do spatial recebe `{source, history}` e o alvo é `history0`/`history1`. O teste `temporal runs one pass on a single upload texture` passa a usar settings sem filtro espacial (`cleanup:0, deband:0, chroma:0, detail:0`). Rodar `node --test`: FAIL.
+- [ ] **5.2 WebGL2.**
+  - Em `framePlan`, criar `plan.spatial.temporal`.
+  - `spatialProfile`, `spatialKey` e `spatialSource` ganham `temporal`.
+  - Em `spatial.glsl`, criar o bloco `#if SPATIAL_TEMPORAL` com `uniform sampler2D history` e `uniform float temporal`. O genérico usa `SPATIAL_TEMPORAL 1` com uniform 0 quando não há histórico.
+  - No motor, o spatial escreve no ping-pong e pula o passe separado.
+  - Verificar com `node --test`, o build e a suíte `motion-quality`: PASS.
+- [ ] **5.3 WebGPU.**
+  - `spatial.wgsl` ganha `override TEMPORAL` e o campo `temporal` em `Strengths`.
+  - Criar o novo entry `spatial-tfs.wgsl` (multi, `t1` = histórico).
+  - O caminho de compute fica desligado com a fusão.
+  - Verificar com `run-browser-tests`: `webgpu-equivalence` em PASS.
+- [ ] **5.4 Medir.** Bancada real e corrida no Poco (WebGL2 e WebGPU). Δ ≤ 1 ms.
