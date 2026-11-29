@@ -20,11 +20,19 @@
 #ifndef SPATIAL_ANTIALIAS
 #define SPATIAL_ANTIALIAS 1
 #endif
+#ifndef SPATIAL_TEMPORAL
+#define SPATIAL_TEMPORAL 1
+#endif
 // Color math may run in mediump (half floats on Adreno/Mali); pixel coordinates stay highp.
 precision SPATIAL_PRECISION float;
 precision highp sampler2D;
 uniform sampler2D source;
 uniform float cleanup, deband, chroma, detail, antialias;
+#if SPATIAL_TEMPORAL
+// Fused Estabilidade (docs/superpowers/specs/2026-11-29-temporal-estavel-design.md, addendum): the previous output.
+uniform sampler2D history;
+uniform float temporal;
+#endif
 #ifdef SPATIAL_FIXED
 const float debandTaps=SPATIAL_TAPS;
 const bool quantize=SPATIAL_QUANTIZE,selective=SPATIAL_SELECTIVE;
@@ -166,6 +174,25 @@ void main(){
  // On devices without float color targets, dither before this first quantization.
  #if SPATIAL_DEBAND
  if(quantize&&deband>0.)result+=(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5)/255.;
+ #endif
+ #if SPATIAL_TEMPORAL
+ if(temporal>0.){
+  // Same input as the former separate pass: the 8-bit spatial target rounded (and dithered) the result. Frames
+  // without a valid history (temporal 0) keep the unrounded value: at most 1 code, and the generic shader stays
+  // byte-identical to the variants.
+  if(quantize)result=floor(clamp(result,0.,1.)*255.+.5)/255.;
+  // Zero-vector blend with the history at this pixel (weight up to 0.9 where still): rejected where the 3x3 tent
+  // mean of the frame and of the history differ above the noise (motion, cut, light) or the pixel disagrees.
+  highp vec2 size=vec2(textureSize(source,0)),uv=(p+.5)/size,h=.5/size;
+  vec3 old=texelFetch(history,ivec2(p),0).rgb;
+  vec3 cm=texture(source,uv+h).rgb+texture(source,uv-h).rgb+texture(source,uv+vec2(h.x,-h.y)).rgb+texture(source,uv+vec2(-h.x,h.y)).rgb;
+  vec3 hm=texture(history,uv+h).rgb+texture(history,uv-h).rgb+texture(history,uv+vec2(h.x,-h.y)).rgb+texture(history,uv+vec2(-h.x,h.y)).rgb;
+  float change=abs(lum(cm-hm))*.25;
+  float weight=.9*(1.-smoothstep(2./255.,6./255.,change))*(1.-smoothstep(.012,.03,abs(lum(old-result))));
+  // Clamp to the raw cross range widened by this pixel's result: old edges do not become trails.
+  vec3 lo=min(min(min(c,west),min(east,south)),min(north,result)),hi=max(max(max(c,west),max(east,south)),max(north,result));
+  result=mix(result,clamp(old,lo-vec3(.004),hi+vec3(.004)),temporal*weight);
+ }
  #endif
  fragColor=vec4(clamp(result,0.,1.),1.);
 }

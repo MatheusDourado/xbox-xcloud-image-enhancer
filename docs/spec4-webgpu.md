@@ -54,7 +54,7 @@ Com o segundo critério em aberto, o **Auto fica em WebGL2**. O WebGPU fica disp
 | 1 | Detectar WebGPU no WebView do Poco e no Chrome do Vostro | **feito** (Spec 1, conferido aqui) |
 | 2 | Camada comum de renderizador | **feito**: `BxRestoration.framePlan` decide o quadro, os dois motores só desenham |
 | 3 | Importar o quadro sem cópia | **feito**: `importExternalTexture`, seguido de cópia para RGBA8 (ou do bloco em compute) |
-| 4 | Portar shaders para WGSL | **feito** para o caminho espacial; temporal e AA separado portados na auditoria 10.2.4 (`downsample`, `cut`, `motion`, `temporal`, `antialias`.wgsl); a neural fica no WebGL2 |
+| 4 | Portar shaders para WGSL | **feito** para o caminho espacial; temporal e AA separado portados na auditoria 10.2.4; desde 2026-11-29 o temporal é de vetor zero (`temporal.wgsl`, ou fundido no spatial por `spatial-tfs.wgsl`) e `downsample`, `cut` e `motion` saíram; a neural fica no WebGL2 |
 | 5 | Fundir etapas com compute shader | **feito e desligado**: mais caro que cópia + fragmento no Poco (sessão e rajada) e no Vostro em 1280p |
 | 6 | Opção no painel (Automático, WebGL2, WebGPU) | **feito**, Auto em WebGL2 |
 | 7 | Custo nos dois renderizadores | **feito** no Poco (sessão e rajada) e no Vostro (rajada) |

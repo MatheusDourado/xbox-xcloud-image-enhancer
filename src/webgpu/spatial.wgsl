@@ -4,7 +4,7 @@
 // The SPATIAL_* switches of the GLSL variants are pipeline-overridable constants, filled from
 // BxRestoration.spatialProfile, the same function that builds the WebGL2 variants. FIXED=false is the
 // generic pipeline (taps, quantize and selective from the uniforms), drawn while a variant compiles.
-struct Strengths {cleanup:f32, deband:f32, chroma:f32, detail:f32, antialias:f32, taps:f32, quantize:f32, selective:f32};
+struct Strengths {cleanup:f32, deband:f32, chroma:f32, detail:f32, antialias:f32, taps:f32, quantize:f32, selective:f32, temporal:f32, pad0:f32, pad1:f32, pad2:f32};
 @group(0) @binding(0) var<uniform> u:Strengths;
 override FIXED:bool=false;
 override CLEANUP:bool=true;

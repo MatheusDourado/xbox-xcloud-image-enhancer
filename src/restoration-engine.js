@@ -473,14 +473,14 @@
   function spatialProfile(u,precision='highp'){
     // Taps as the generic loop counts them: tap i runs while i < debandTaps.
     const deband=u.deband>0,taps=deband&&u.debandTaps>0?Math.min(4,Math.ceil(u.debandTaps)):0;
-    return {precision,cleanup:u.cleanup>0,deband,taps,chroma:u.chroma>0,detail:u.detail>0,antialias:u.antialias>0,quantize:!!u.quantize,selective:!!u.selective};
+    return {precision,cleanup:u.cleanup>0,deband,taps,chroma:u.chroma>0,detail:u.detail>0,antialias:u.antialias>0,quantize:!!u.quantize,selective:!!u.selective,temporal:u.temporal>0};
   }
   // Cache key of a spatial profile: its fields joined with '.' (booleans as 1/0).
-  function spatialKey(p){return [p.precision,p.cleanup,p.deband,p.taps,p.chroma,p.detail,p.antialias,p.quantize,p.selective].map(v=>v===true?1:v===false?0:v).join('.');}
+  function spatialKey(p){return [p.precision,p.cleanup,p.deband,p.taps,p.chroma,p.detail,p.antialias,p.quantize,p.selective,p.temporal].map(v=>v===true?1:v===false?0:v).join('.');}
   // Spatial shader source with the profile's #define lines inserted after its #version line.
   function spatialSource(code,p){
     const lines=['#define SPATIAL_FIXED 1','#define SPATIAL_PRECISION '+p.precision,'#define SPATIAL_TAPS '+p.taps.toFixed(1),'#define SPATIAL_QUANTIZE '+p.quantize,'#define SPATIAL_SELECTIVE '+p.selective];
-    for(const k of ['cleanup','deband','chroma','detail','antialias'])lines.push('#define SPATIAL_'+k.toUpperCase()+' '+(p[k]?1:0));
+    for(const k of ['cleanup','deband','chroma','detail','antialias','temporal'])lines.push('#define SPATIAL_'+k.toUpperCase()+' '+(p[k]?1:0));
     const at=code.indexOf('\n');return code.slice(0,at+1)+lines.join('\n')+'\n'+code.slice(at+1);
   }
   // SGSR precision as the spatial pass: mediump color math on half-precision GPUs, highp elsewhere.
@@ -499,8 +499,9 @@
       const temporalEnabled=s.temporal>0&&budget.temporalAllowed;
       // Without temporal, AA runs inside the spatial pass (no extra full-frame pass).
       const antialias=s.antialias>0&&budget.antialiasAllowed?s.antialias:0,fusedAntialias=temporalEnabled?0:antialias;
+      // Estabilidade fused into the spatial pass (spec addendum): strength in plan.spatial.temporal.
       if(cleanup>0||deband>0||chroma>0||detail>0||fusedAntialias>0)
-        plan.spatial={cleanup,deband,chroma,detail,antialias:fusedAntialias,debandTaps:budget.debandTaps,quantize:!(quality&&floatTargets),selective:s.spatialMode==='selective'};
+        plan.spatial={cleanup,deband,chroma,detail,antialias:fusedAntialias,debandTaps:budget.debandTaps,quantize:!(quality&&floatTargets),selective:s.spatialMode==='selective',temporal:temporalEnabled?s.temporal:0};
       if(temporalEnabled){plan.temporal=s.temporal;plan.antialias=antialias;}
       // Where the AA runs (audit C03): 'separate' after temporal, 'fused' in the spatial pass, null when off.
       plan.antialiasPath=antialias>0?(temporalEnabled?'separate':'fused'):null;
@@ -564,8 +565,7 @@
         // be finished, blocking, inside the second frame).
         if(this.spatialCode){const d=defaults;this.spatialVariant({cleanup:d.cleanup,deband:d.deband,chroma:d.chroma,detail:d.detail,antialias:d.antialias,debandTaps:4,quantize:true,selective:d.spatialMode==='selective'},true);
           if(options.settings){const plan=framePlan(normalize(options.settings),this.budget,1920,1080,1920,1080,this.floatTargets);if(plan.spatial)this.spatialVariant(plan.spatial,true);}}
-        // Two upload textures (audit 10.2.4 E4): with temporal they alternate, so the previous raw frame is the other one.
-        this.inputs=[gl.createTexture(),gl.createTexture()];for(const t of this.inputs)this.configure(t);this.inputIndex=0;this.input=this.inputs[0];
+        this.input=gl.createTexture();this.configure(this.input);
       }catch(e){this.destroy();throw e;}finally{gl.bindVertexArray(null);}
       // Time spent compiling in the constructor (programs and pre-warmed variants): reported in the measurement metadata.
       this.warmMs=clock()-t0;
@@ -711,7 +711,6 @@
       if(this.ext&&this.queries.length<4){q=gl.createQuery();gl.beginQuery(this.ext.TIME_ELAPSED_EXT,q);}
       try{
         const plan=framePlan(s,this.budget,w,h,outW,outH,this.floatTargets,diagnostic);this.effective=planEffective(plan,s,this.budget);
-        if(plan.temporal>0)this.inputIndex^=1;this.input=this.inputs[this.inputIndex];
         gl.activeTexture(gl.TEXTURE0);this.configure(this.input);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
         gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
         let source=this.input;
@@ -722,29 +721,19 @@
             this.draw('nnFeatures',features,w,h,{source});
             this.draw('nnApply',restored,w,h,{source,featA:features.texture,featB:features.second},{strength:plan.neural});source=restored.texture;
           }
+          const temporalEnabled=plan.temporal>0,valid=temporalEnabled&&historyValid(this.previous,time,w,h);
           if(plan.spatial){
-            const spatial=this.target('spatial',w,h,plan.quality),u=plan.spatial;
-            this.draw(this.spatialVariant(u),spatial,w,h,{source},u);source=spatial.texture;
+            const u=plan.spatial;
+            if(temporalEnabled){
+              // Fused Estabilidade: the spatial pass blends with the history and writes the other history target.
+              const index=(this.historyIndex||0)^1,history=this.target('history'+(index^1),w,h,true),out=this.target('history'+index,w,h,true);
+              this.draw(this.spatialVariant(u),out,w,h,{source,history:history.texture},{...u,temporal:valid?u.temporal:0});source=out.texture;this.historyIndex=index;
+            }else{const spatial=this.target('spatial',w,h,plan.quality);this.draw(this.spatialVariant(u),spatial,w,h,{source},u);source=spatial.texture;}
           }
-          const temporalEnabled=plan.temporal>0;
-          if(temporalEnabled){
-            const qw=Math.max(1,Math.ceil(w/4)),qh=Math.max(1,Math.ceil(h/4));
-            const index=(this.historyIndex||0)^1;
-            const low=this.target('low'+index,qw,qh),prevLow=this.target('low'+(index^1),qw,qh),history=this.target('history'+(index^1),w,h,true);
-            // Audit C07: the quarter-size luma of the motion search averages the whole 4x4 area (4 bilinear taps),
-            // so fine periodic detail does not alias into a false pattern before the coarse search.
-            this.draw('downsample',low,qw,qh,{source:this.input});
-            // Audit C06: the fine search compares the raw frame with the previous raw frame (same signal as the
-            // coarse search), not with the processed history; the history is only blended. The previous raw frame is
-            // the other upload texture (audit 10.2.4 E4: no copy).
-            const prevRaw=this.inputs[this.inputIndex^1];
-            const valid=historyValid(this.previous,time,w,h);
-            const cut=this.target('cut',1,1);this.draw('cut',cut,1,1,{source:low.texture,previous:prevLow.texture});
-            const motion=this.target('motion',Math.max(1,Math.ceil(w/16)),Math.max(1,Math.ceil(h/16)));
-            gl.bindTexture(gl.TEXTURE_2D,motion.texture);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
-            this.draw('motion',motion,motion.w,motion.h,{source:low.texture,previous:prevLow.texture,cut:cut.texture,fullSource:this.input,fullPrevious:prevRaw},{validHistory:valid});
-            const temporal=this.target('history'+index,w,h,true);
-            this.draw('temporal',temporal,w,h,{source,history:history.texture,motion:motion.texture},{temporal:valid?plan.temporal:0});source=temporal.texture;
+          if(temporalEnabled&&!plan.spatial){
+            // Zero-vector Estabilidade (2026-11-29): blends with the history at the same pixel, no motion search.
+            const index=(this.historyIndex||0)^1,history=this.target('history'+(index^1),w,h,true),temporal=this.target('history'+index,w,h,true);
+            this.draw('temporal',temporal,w,h,{source,history:history.texture},{temporal:valid?plan.temporal:0});source=temporal.texture;
             this.historyIndex=index; // Ping-pong retains both histories without two extra copies.
           }
           this.previous=temporalEnabled?{time,w,h}:null;
@@ -807,7 +796,7 @@
       for(const item of this.queries)this.dropQuery(item);for(const t of Object.values(this.targets))if(t.pendingQuery)this.dropQuery(t.pendingQuery);
       if(this.fence){gl.deleteSync(this.fence.sync);this.fence=null;}for(const f of this.flights||[])gl.deleteSync(f.sync);this.flights=[];
       for(const job of this.spatialJobs?.values()||[]){gl.deleteProgram(job.program);for(const s of job.objects)gl.deleteShader(s);}this.spatialJobs?.clear();this.spatialUsed?.clear();
-      for(const t of this.inputs||[])gl.deleteTexture(t);gl.deleteBuffer(this.buffer);gl.deleteVertexArray(this.vao);this.targets={};this.programs={};this.queries=[];
+      if(this.input)gl.deleteTexture(this.input);gl.deleteBuffer(this.buffer);gl.deleteVertexArray(this.vao);this.targets={};this.programs={};this.queries=[];
     }
   }
   globalThis.BxRestoration={MAX_IN_FLIGHT,FLIGHT_TIMEOUT_MS,readStats,createAutoFluidity,autoRenderer,AUTO_WEBGPU,framePlan,planEffective,rendererSupports,segmentConfig,sgsrParams,sgsrSource,spatialPrecision,spatialProfile,spatialKey,spatialSource,liveCadence,cadenceMargin,streamSummary,qpFromBitsPerPixel,compressionLevel,compressionScales,presets,presetOf,createPacer,createRtpClock,frameStats,serverCadenceStats,applySmoothing,h264Profile,decoderSummary,createDiagnostics,captureVideoStats,downloadReport,Engine,defaults,normalize,historyValid,createBudget,outputSize,resolveOutput};

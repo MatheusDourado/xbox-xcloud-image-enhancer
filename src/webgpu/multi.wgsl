@@ -1,4 +1,4 @@
-// Extra textures of the temporal passes (audit 10.2.4: cut, motion, temporal), after common.wgsl: bindings 3-6 of
+// Extra textures of the temporal pass (t1 = the history), after common.wgsl: bindings 3-6 of
 // the renderer's 'multi' layout. Same GL frame as common.wgsl: rows flipped only to read a texel.
 @group(0) @binding(3) var t1:texture_2d<f32>;
 @group(0) @binding(4) var t2:texture_2d<f32>;
