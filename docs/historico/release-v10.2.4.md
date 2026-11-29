@@ -1,6 +1,6 @@
 # v10.2.4 — Cadência e medição do tratamento
 
-Dois userscripts, `6.7.12-imagefilter.10.2.4` e `10.2.4-play`, e app Android `10.2.4` (código 100204). [Versão anterior](historico/release-v10.2.3.md).
+Dois userscripts, `6.7.12-imagefilter.10.2.4` e `10.2.4-play`, e app Android `10.2.4` (código 100204). [Versão anterior](release-v10.2.3.md).
 
 - A Fluidez Auto leva em conta as lacunas entre callbacks de vídeo ao avaliar o ritmo do servidor.
 - As trocas entre Equilibrada e Máxima reaproveitam texturas compatíveis da fila.
