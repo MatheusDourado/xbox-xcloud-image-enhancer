@@ -18,3 +18,8 @@ test('the treatment only runs on play.xbox.com',()=>{
  vm.createContext(context);vm.runInContext(source(),context);
  assert.equal(context.window.BxImageFilter,undefined);assert.equal(context.BxPlayStream,undefined);});
 test('node --check passes',()=>{execFileSync(process.execPath,['--check',FILE]);});
+test('the built script sends www.xbox.com/play to play.xbox.com',()=>{const replaced=[];
+ const window={history:{pushState(){},replaceState(){}},addEventListener(){},location:{hostname:'www.xbox.com',pathname:'/pt-BR/play',replace(url){replaced.push(url);}}};
+ const context={window,location:window.location,history:window.history,console};
+ vm.createContext(context);vm.runInContext(source(),context);
+ assert.deepEqual(replaced,['https://play.xbox.com/']);assert.equal(context.window.BxImageFilter,undefined);});

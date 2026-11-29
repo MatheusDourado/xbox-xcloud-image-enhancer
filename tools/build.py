@@ -62,6 +62,6 @@ play_header='''// ==UserScript==
 // ==/UserScript==
 "use strict";
 '''
-play=play_header+"if (location.hostname !== 'www.xbox.com') {\n"+Path('src/play/prelude.js').read_text(encoding='utf-8')+Path('src/player.js').read_text(encoding='utf-8')+bundle+'\n'+'\n'.join(Path('src/'+n).read_text(encoding='utf-8') for n in ('image-filter.js','panel.js','hud.js','play/host.js'))+'\n}\n'
+play=play_header+Path('src/play/redirect.js').read_text(encoding='utf-8')+"BxRedirect.install(window);\nif (location.hostname !== 'www.xbox.com') {\n"+Path('src/play/prelude.js').read_text(encoding='utf-8')+Path('src/player.js').read_text(encoding='utf-8')+bundle+'\n'+'\n'.join(Path('src/'+n).read_text(encoding='utf-8') for n in ('image-filter.js','panel.js','hud.js','play/host.js'))+'\n}\n'
 Path('xcloud-enhanced.user.js').write_text(play,encoding='utf-8',newline='\n')
 print('Built xcloud-enhanced.user.js v10.2.6 and the shared bundle')
