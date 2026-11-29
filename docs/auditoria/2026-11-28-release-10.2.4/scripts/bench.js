@@ -27,7 +27,8 @@ async function ready(clip=new URLSearchParams(location.search).get('clip')||'ref
   gpu:g?{adapter:g.adapter,timestamps:g.timestamps,format:g.format}:null,gpuError:B.gpuError||null,bundle:globalThis.BxBuild||null};}
 // One run. renderer 'gl' | 'gpu'; path 'video' | 'direct'; fluid: Fluidez slots; stress: iterations of the stressor;
 // limit: skip a frame when the engine reports frames still in flight (engine.busy, absent in the shipped build).
-async function session({renderer='gl',path='video',seconds=6,overrides={},ow=2560,oh=1440,fluid=false,stress=0,limit=false}={}){
+// flush: whether the bench flushes after its own WebGL2 fence (false leaves the flush to the engine, as in production).
+async function session({renderer='gl',path='video',seconds=6,overrides={},ow=2560,oh=1440,fluid=false,stress=0,limit=false,flush=true}={}){
  const engine=renderer==='gpu'?g:e;if(!engine)return {error:'no engine'};
  glc.width=gpc.width=ow;glc.height=gpc.height=oh;glc.style.visibility=renderer==='gl'?'':'hidden';gpc.style.visibility=renderer==='gpu'?'':'hidden';
  const s={...BxRestoration.defaults,mode:'filtered',gpuBudget:0,output:String(oh),...overrides};
@@ -37,7 +38,7 @@ async function session({renderer='gl',path='video',seconds=6,overrides={},ow=256
  // GPU completion of the work submitted so far: one promise (WebGPU) or one fence (WebGL2) per frame.
  const track=at=>{inFlight++;maxInFlight=Math.max(maxInFlight,inFlight);
   if(renderer==='gpu')g.device.queue.onSubmittedWorkDone().then(()=>{inFlight--;latency.push(performance.now()-at);});
-  else{const f=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();fences.push({f,at});}};
+  else{const f=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);if(flush)gl.flush();fences.push({f,at});}};
  const pollFences=()=>{for(let i=0;i<fences.length;i++){const x=fences[i];if(gl.getSyncParameter(x.f,gl.SYNC_STATUS)===gl.SIGNALED){latency.push(performance.now()-x.at);gl.deleteSync(x.f);fences.splice(i--,1);inFlight--;}}};
  const poller=setInterval(()=>{if(renderer==='gl')pollFences();},1);
  const tick=()=>{if(done)return;if(renderer==='gl')pollFences();if(pending){engine.present(pending);pending=null;}raf=requestAnimationFrame(tick);};
@@ -58,7 +59,7 @@ async function session({renderer='gl',path='video',seconds=6,overrides={},ow=256
  engine.poll();engine.diagnostics.stop();const report=engine.diagnostics.report(),seg=report.segments,gpuMs=seg.flatMap(x=>x.gpu.samplesMs),q=video.getVideoPlaybackQuality();
  const passes={};for(const x of seg)for(const p of x.passes)passes[p.sequence]=(passes[p.sequence]||0)+p.frames;
  engine.releasePaced();
- return {renderer,path,fluid,stress,limit,overrides,output:[ow,oh],seconds,frames,fps:+(frames/seconds).toFixed(2),refused,busySkipped,videoSkipped,decoded:q.totalVideoFrames-q0.totalVideoFrames,
+ return {renderer,path,fluid,stress,limit,flush,overrides,output:[ow,oh],seconds,frames,fps:+(frames/seconds).toFixed(2),refused,busySkipped,videoSkipped,decoded:q.totalVideoFrames-q0.totalVideoFrames,
   interval:stat(intervals),cpu:stat(cpu),latency:stat(latency),maxInFlight,gpu:{method:seg.map(x=>x.gpu.method).find(Boolean)||null,...stat(gpuMs)},passes};}
 // Mean absolute luma Laplacian of an RGBA image (w x h): the edge energy, higher = sharper.
 function laplacian(p,w,h){let sum=0,n=0;const y=i=>.2126*p[i]+.7152*p[i+1]+.0722*p[i+2];

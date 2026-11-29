@@ -1,0 +1,6 @@
+[
+ {"renderer":"gl","path":"direct","fluid":true,"seconds":6,"limit":true,"flush":false},
+ {"renderer":"gl","path":"video","fluid":true,"seconds":6,"limit":true,"flush":false},
+ {"renderer":"gl","path":"video","seconds":6,"limit":true,"flush":false},
+ {"renderer":"gl","path":"direct","fluid":true,"seconds":6,"limit":true,"flush":false,"stress":300}
+]

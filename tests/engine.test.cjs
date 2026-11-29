@@ -419,7 +419,7 @@ test('a shared measurement survives a renderer switch: segments carry webgl2 or 
  const r=d.report();assert.equal(JSON.stringify(r.segments.map(x=>[x.config.renderer,x.frames])),'[["webgpu",3],["webgl2",1]]');assert.equal(r.metadata.api,'webgpu');});
 // Audit R1: the 'auto' probe reads {vendor, architecture} of the adapter without creating a device.
 // (vm objects are from another realm: compared as JSON.)
-function gpuApi(nav){const g={navigator:nav},context={globalThis:g,navigator:nav};for(const f of ['src/restoration-engine.js','src/webgpu-engine.js'])vm.runInNewContext(fs.readFileSync(f,'utf8'),context);return g.BxWebGPU;}
+function gpuApi(nav){const g={navigator:nav},context={globalThis:g,navigator:nav,performance};for(const f of ['src/restoration-engine.js','src/webgpu-engine.js'])vm.runInNewContext(fs.readFileSync(f,'utf8'),context);return g.BxWebGPU;}
 test('the WebGPU probe gives the adapter info or null, and is only offered where WebGPU exists',async()=>{
  const calls=[];const gpu=gpuApi({gpu:{requestAdapter:async o=>{calls.push(o);return {info:{vendor:'qualcomm',architecture:'adreno-8xx',description:''}};}}});
  const info='{"vendor":"qualcomm","architecture":"adreno-8xx","description":""}';assert.equal(gpu.supported(),true);assert.equal(JSON.stringify(await gpu.probe({powerPreference:'low-power'})),info);assert.equal(JSON.stringify(calls),'[{"powerPreference":"low-power"}]');
@@ -553,7 +553,7 @@ test('engine counts frames in flight with fences and reports busy at two',()=>{
  const g=fenceGl(),e2=new a.Engine(g.gl,shaderSet);e2.fenceTiming=false;e2.render(video,64,36,s,0);e2.render(video,64,36,s,.033);assert.equal(e2.busy(),true);
  g.lose();assert.equal(e2.busy(),false,'a lost context never stays busy');assert.equal(e2.inFlight,0);});
 test('WebGPU engine counts submitted frames until the queue reports them done',async()=>{
- const G=gpuApi({}).GpuEngine,resolvers=[],fake={inFlight:0,failed:null,device:{queue:{onSubmittedWorkDone:()=>new Promise((res,rej)=>resolvers.push({res,rej}))}}};
+ const G=gpuApi({}).GpuEngine,resolvers=[],fake=Object.assign(Object.create(G.prototype),{flights:[],failed:null,device:{queue:{onSubmittedWorkDone:()=>new Promise((res,rej)=>resolvers.push({res,rej}))}}});
  const busy=()=>G.prototype.busy.call(fake),track=()=>G.prototype.track.call(fake);
  assert.equal(busy(),false);track();assert.equal(busy(),false);track();assert.equal(fake.inFlight,2);assert.equal(busy(),true);
  resolvers[0].res();await null;await null;assert.equal(fake.inFlight,1);assert.equal(busy(),false);
@@ -591,3 +591,18 @@ test('drawFinal looks up the filterId location once per program',()=>{const a=ap
  const gl=new Proxy(base,{get(t,k){if(k==='getUniformLocation')return (_,name)=>{looked.push(name);return {name};};return t[k];}});
  const e=new a.Engine(gl,shaderSet),video={videoWidth:64,videoHeight:36},s=a.normalize({});
  for(let i=0;i<5;i++)assert.ok(e.render(video,64,36,s,i/30));assert.equal(looked.filter(n=>n==='filterId').length,1);});
+// Final review: the per-frame fence is flushed (a fence that never reaches the GPU never signals), and a fence or
+// a queue wait that never settles stops counting after 250 ms, so busy() cannot freeze the picture.
+function clockedApi(clock){const context={globalThis:{},performance:{now:()=>clock.t}};vm.runInNewContext(fs.readFileSync('src/restoration-engine.js','utf8'),context);return context.globalThis.BxRestoration;}
+test('the in-flight fence is flushed and stops counting after 250 ms',()=>{
+ const clock={t:1000},a=clockedApi(clock),f=fenceGl(),calls=[],gl=new Proxy(f.gl,{get(t,k){if(k==='flush')return ()=>calls.push('flush');if(k==='fenceSync')return (...x)=>{calls.push('fence');return t.fenceSync(...x);};return t[k];}});
+ const e=new a.Engine(gl,shaderSet),video={videoWidth:64,videoHeight:36},s=a.normalize({});e.fenceTiming=false;
+ e.render(video,64,36,s,0);assert.deepEqual(calls.slice(-2),['fence','flush'],'flushed right after the fence');
+ clock.t+=16;e.render(video,64,36,s,.033);assert.equal(e.busy(),true);
+ clock.t+=200;assert.equal(e.busy(),true,'still within 250 ms');clock.t+=60;assert.equal(e.busy(),false,'a fence stuck past 250 ms no longer counts');
+ assert.equal(f.deleted.length,2,'both stale fences are deleted');});
+test('WebGPU in-flight frames stop counting after 250 ms without a queue answer',async()=>{
+ const G=gpuApi({}).GpuEngine,clock={t:0},fake=Object.assign(Object.create(G.prototype),{flights:[],failed:null,now:()=>clock.t,device:{queue:{onSubmittedWorkDone:()=>new Promise(()=>{})}}});
+ const busy=()=>G.prototype.busy.call(fake),track=()=>G.prototype.track.call(fake);
+ track();clock.t=10;track();assert.equal(busy(),true);clock.t=240;assert.equal(busy(),true);clock.t=261;assert.equal(busy(),false,'stuck waits expire');
+ fake.flights=[];assert.equal(busy(),false);});

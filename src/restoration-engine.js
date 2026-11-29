@@ -39,8 +39,9 @@
   }
   // Monotonic clock for the measurement's events and compile times (Date.now where performance is absent: node tests).
   const clock=typeof performance!=='undefined'?()=>performance.now():()=>Date.now();
-  // Audit 10.2.4 E1: frames a renderer may have on the GPU before the next one is skipped instead of queued.
-  const MAX_IN_FLIGHT=2;
+  // Audit 10.2.4 E1: frames a renderer may have on the GPU before the next one is skipped instead of queued, and the
+  // age after which a frame stops counting (a fence or queue wait that never settles must not freeze the picture).
+  const MAX_IN_FLIGHT=2,FLIGHT_TIMEOUT_MS=250;
   // True when the previous temporal frame has the same size and is newer by under 0.25 s (history reusable).
   function historyValid(previous,time,w,h){return !!previous && previous.w===w && previous.h===h && time>previous.time && time-previous.time<.25;}
   // Auto renders at the height the video occupies on screen in physical pixels, so
@@ -650,9 +651,10 @@
     dropQuery(item){for(const q of [].concat(item.q))this.gl.deleteQuery(q);}
     // A slot leaving the pacer without being presented: its render() time still counts, its frame was discarded.
     flushSlot(t){if(t.pendingQuery){this.queries.push(t.pendingQuery);t.pendingQuery=null;}t.final=null;this.diagnostics.discarded(t.ticket);t.ticket=null;}
-    // Drops the fences of frames the GPU finished (status read without blocking); a lost context drops them all.
-    pruneFlights(){const gl=this.gl;if(gl.isContextLost()){this.flights=[];return;}
-      this.flights=this.flights.filter(f=>{if(gl.getSyncParameter(f,gl.SYNC_STATUS)!==gl.SIGNALED)return true;gl.deleteSync(f);return false;});}
+    // Drops the fences of frames the GPU finished (status read without blocking) or sent over FLIGHT_TIMEOUT_MS ago;
+    // a lost context drops them all.
+    pruneFlights(){const gl=this.gl;if(gl.isContextLost()){this.flights=[];return;}const now=performance.now();
+      this.flights=this.flights.filter(f=>{if(now-f.at<FLIGHT_TIMEOUT_MS&&gl.getSyncParameter(f.sync,gl.SYNC_STATUS)!==gl.SIGNALED)return true;gl.deleteSync(f.sync);return false;});}
     // Frames rendered and not yet finished by the GPU.
     get inFlight(){return this.flights.length;}
     // True with MAX_IN_FLIGHT frames still on the GPU: the caller skips the next frame instead of queuing it.
@@ -765,7 +767,8 @@
         const ticket=segment?this.diagnostics.rendered(segment,!!deferredSlot,!outputTarget):null;
         if(outputTarget){const t=this.targets[outputTarget];if(t)t.ticket=ticket;}else this.lastPresented=ticket;
         if(this.fenceTiming&&!this.fence&&started-this.fenceAt>=500)this.startFence(started,s.mode,segment,deferredSlot?'before-final':'full-frame');
-        if(this.canFence){this.pruneFlights();const f=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);if(f)this.flights.push(f);}
+        // Flushed at once: an offscreen frame (Fluidez slot) may otherwise wait for the next canvas draw to reach the GPU.
+        if(this.canFence){this.pruneFlights();const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);if(sync){this.flights.push({sync,at:performance.now()});gl.flush();}}
         this.frames++;return true;
       }finally{this.trace=null;
         if(q){gl.endQuery(this.ext.TIME_ELAPSED_EXT);const item={q,mode:s.mode,revision,segment};if(deferredSlot)deferredSlot.pendingQuery=item;else this.queries.push(item);}
@@ -802,10 +805,10 @@
       for(const t of Object.values(this.targets)){gl.deleteTexture(t.texture);if(t.second)gl.deleteTexture(t.second);gl.deleteFramebuffer(t.fbo);}
       for(const p of Object.values(this.programs))gl.deleteProgram(p.program);
       for(const item of this.queries)this.dropQuery(item);for(const t of Object.values(this.targets))if(t.pendingQuery)this.dropQuery(t.pendingQuery);
-      if(this.fence){gl.deleteSync(this.fence.sync);this.fence=null;}for(const f of this.flights||[])gl.deleteSync(f);this.flights=[];
+      if(this.fence){gl.deleteSync(this.fence.sync);this.fence=null;}for(const f of this.flights||[])gl.deleteSync(f.sync);this.flights=[];
       for(const job of this.spatialJobs?.values()||[]){gl.deleteProgram(job.program);for(const s of job.objects)gl.deleteShader(s);}this.spatialJobs?.clear();this.spatialUsed?.clear();
       for(const t of this.inputs||[])gl.deleteTexture(t);gl.deleteBuffer(this.buffer);gl.deleteVertexArray(this.vao);this.targets={};this.programs={};this.queries=[];
     }
   }
-  globalThis.BxRestoration={MAX_IN_FLIGHT,readStats,createAutoFluidity,autoRenderer,AUTO_WEBGPU,framePlan,planEffective,rendererSupports,segmentConfig,sgsrParams,sgsrSource,spatialPrecision,spatialProfile,spatialKey,spatialSource,liveCadence,cadenceMargin,streamSummary,qpFromBitsPerPixel,compressionLevel,compressionScales,presets,presetOf,createPacer,createRtpClock,frameStats,serverCadenceStats,applySmoothing,h264Profile,decoderSummary,createDiagnostics,captureVideoStats,downloadReport,Engine,defaults,normalize,historyValid,createBudget,outputSize,resolveOutput};
+  globalThis.BxRestoration={MAX_IN_FLIGHT,FLIGHT_TIMEOUT_MS,readStats,createAutoFluidity,autoRenderer,AUTO_WEBGPU,framePlan,planEffective,rendererSupports,segmentConfig,sgsrParams,sgsrSource,spatialPrecision,spatialProfile,spatialKey,spatialSource,liveCadence,cadenceMargin,streamSummary,qpFromBitsPerPixel,compressionLevel,compressionScales,presets,presetOf,createPacer,createRtpClock,frameStats,serverCadenceStats,applySmoothing,h264Profile,decoderSummary,createDiagnostics,captureVideoStats,downloadReport,Engine,defaults,normalize,historyValid,createBudget,outputSize,resolveOutput};
 })();

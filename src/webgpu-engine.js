@@ -50,8 +50,8 @@
       this.device=device;this.context=context;this.format=format;this.options=options;this.diagnostics=options.diagnostics||R.createDiagnostics();this.budget=this.newBudget();
       this.frames=0;this.previous=null;this.floatTargets=true;this.fenceTiming=false;this.gpuEstimate=null;this.targets={};this.pipelines=new Map();this.jobs=new Map();this.failedVariants=new Set();
       this.modules={};this.uniforms=new Map();this.failed=null;this.onfail=null;this.renderer='webgpu';
-      // inFlight: rendered frames the queue has not reported done yet (busy(), audit 10.2.4 E1).
-      this.inFlight=0;
+      // flights: rendered frames ({at, done}) until the queue reports them done (busy(), audit 10.2.4 E1).
+      this.flights=[];
       // Fused compute spatial pass for decoded frames (task 5), off unless options.compute: measured slower than
       // the copy pass + fragment spatial pass on the Adreno 825 (4.1 against 3.2 ms per 1280p frame in a burst)
       // and on the Iris Xe (2.55 against 2.15 ms), docs/spec4-webgpu.md.
@@ -182,8 +182,12 @@
     // Reads the frame's timestamps asynchronously into item.ms (GPU time in ms, null on failure).
     mapPending(item){item.read.mapAsync(GPUMapMode.READ).then(()=>{const v=new BigUint64Array(item.read.getMappedRange());let ns=0;for(let i=0;i<item.parts;i++)ns+=Number(v[i*2+1]-v[i*2]);item.read.unmap();
         item.ms=ns/1e6;item.done=true;this.free.push(item.read);},()=>{item.done=true;item.ms=null;});}
-    // Counts a submitted frame until onSubmittedWorkDone settles (resolved or rejected, as on a lost device).
-    track(){this.inFlight++;const done=()=>{this.inFlight=Math.max(0,this.inFlight-1);};this.device.queue.onSubmittedWorkDone().then(done,done);}
+    // Monotonic clock of the in-flight ages.
+    now(){return performance.now();}
+    // Records a submitted frame until onSubmittedWorkDone settles (resolved or rejected, as on a lost device).
+    track(){const f={at:this.now(),done:false},done=()=>{f.done=true;};this.flights.push(f);this.device.queue.onSubmittedWorkDone().then(done,done);}
+    // Frames still on the GPU, sent under FLIGHT_TIMEOUT_MS ago (a wait that never settles stops counting).
+    get inFlight(){const now=this.now();this.flights=this.flights.filter(f=>!f.done&&now-f.at<R.FLIGHT_TIMEOUT_MS);return this.flights.length;}
     // True with BxRestoration.MAX_IN_FLIGHT frames still on the GPU: the caller skips the next one instead of queuing it.
     busy(){return !this.failed&&this.inFlight>=R.MAX_IN_FLIGHT;}
     // Feeds finished GPU timings, in order, to the budget and diagnostics when still of the current revision.
