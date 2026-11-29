@@ -13,27 +13,6 @@ test('untouched v9 saved defaults migrate once to the Spec 3 defaults; customise
  r=run(v9,true);assert.equal(r.s.sharpness,3);assert.equal(r.s.cleanup,.5);});
 test('diagnostic does not persist and color defaults stay neutral',()=>{const {context}=load('{"diagnostic":true,"contrast":999}');const a=context.window.BxImageFilter;assert.equal(a.diagnostic,false);assert.equal(a.settings.contrast,1);assert.equal(a.settings.saturation,1);assert.equal(a.status.mode,'waiting');});
 
-// Exercise the actual upstream singleton from the generated deliverable.
-test('new sessions recreate WebGL canvas and apply persisted player options',()=>{
- const source=fs.readFileSync('better-xcloud-image-filter.user.js','utf8');
- const start=source.indexOf('class StreamPlayerManager'),end=source.indexOf('function patchVideoApi',start);
- let created=0,destroyed=0;
- class CanvasPlayer{constructor(video){this.video=video;created++;}init(){}destroy(){destroyed++;}updateOptions(options){this.options=options;}}
- class VideoPlayer{init(){}clearFilters(){}updateOptions(){}}
- const context={VideoPlayer,WebGL2Player:CanvasPlayer,BX_FLAGS:{DeviceInfo:{}},assert};
- vm.runInNewContext(source.slice(start,end)+';globalThis.manager=StreamPlayerManager.getInstance();',context);
- const manager=context.manager;
- for(let i=0;i<3;i++){
-  const video={classList:{add(){},remove(){}}};manager.setVideoElement(video);manager.switchPlayerType('webgl2');manager.updateOptions({sharpness:4});
-  assert.equal(manager.canvasPlayer.video,video);assert.equal(manager.canvasPlayer.options.sharpness,4);
-  manager.destroy();assert.equal(manager.canvasPlayer,null);
- }
- assert.equal(created,3);assert.equal(destroyed,3);
-});
-test('controls are inserted beside native sharpness in the video menu',()=>{
- const source=fs.readFileSync('better-xcloud-image-filter.user.js','utf8');
- assert.ok(source.includes('"video.processing.sharpness",($parent) => {window.BxImageFilter.mountControls($parent);},"video.saturation"'));
-});
 test('the scaler choice is saved and validated on load',()=>{
  assert.equal(load('{"scaler":"sgsr"}').context.window.BxImageFilter.settings.scaler,'sgsr');
  assert.equal(load('{"scaler":"bogus"}').context.window.BxImageFilter.settings.scaler,'easu');

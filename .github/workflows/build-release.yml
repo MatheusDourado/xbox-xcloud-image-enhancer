@@ -88,8 +88,7 @@ jobs:
         with:
           name: xcloud-imagefilter
           path: |
-            better-xcloud-image-filter.user.js
-            xcloud-image-filter-play.user.js
+            xcloud-enhanced.user.js
             android/dist/*.apk
       - name: Publicar release
         if: (github.event_name == 'workflow_dispatch' && inputs.tag != '') || startsWith(github.ref, 'refs/tags/v')
@@ -105,7 +104,7 @@ jobs:
           test -f "$NOTES" || { echo "::error::Notas não encontradas: $NOTES"; exit 1; }
           TITLE=$(head -1 "$NOTES" | sed 's/^# *//')
           tail -n +2 "$NOTES" > /tmp/notes.md
-          FILES=(better-xcloud-image-filter.user.js xcloud-image-filter-play.user.js)
+          FILES=(xcloud-enhanced.user.js)
           # Só o APK da versão deste build (android/AndroidManifest.xml): android/dist/ pode guardar APKs antigos versionados.
           if [ "$APK" = "true" ]; then
             VERSION=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' android/AndroidManifest.xml)

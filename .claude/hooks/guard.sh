@@ -10,8 +10,7 @@ inp = data.get("tool_input") or {}
 root = os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
 
 PROTECTED = {
-    "better-xcloud-image-filter.user.js": "arquivo gerado: edite src/ e rode tools/build.py",
-    "xcloud-image-filter-play.user.js": "arquivo gerado: edite src/ e rode tools/build.py",
+    "xcloud-enhanced.user.js": "arquivo gerado: edite src/ e rode tools/build.py",
     "output/restoration.bundle.js": "arquivo gerado: edite src/ e rode tools/build.py",
     "script.js": "Better xCloud 6.7.12 original (base do build): mude o patch em tools/build.py ou src/",
 }

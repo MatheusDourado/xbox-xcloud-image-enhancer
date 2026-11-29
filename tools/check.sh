@@ -25,7 +25,7 @@ need node "Instale Node 22."
 need npx "Instale Node 22 (traz o npx)."
 need uvx "Instale uv (https://docs.astral.sh/uv/), que traz o uvx."
 
-generated=(better-xcloud-image-filter.user.js xcloud-image-filter-play.user.js output/restoration.bundle.js)
+generated=(xcloud-enhanced.user.js output/restoration.bundle.js)
 
 step build
 "${py[@]}" tools/build.py
@@ -37,7 +37,7 @@ step "node --test"
 node --test tests/*.cjs
 
 step "node --check"
-for f in "${generated[@]:0:2}" player/player.js; do node --check "$f"; done
+for f in "${generated[0]}" player/player.js; do node --check "$f"; done
 
 step "biome (bugs)"
 npx -y @biomejs/biome@2.6.8 lint .

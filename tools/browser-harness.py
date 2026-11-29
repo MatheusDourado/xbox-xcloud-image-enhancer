@@ -37,8 +37,8 @@ probe=r'''
  engine.budget.temporalAllowed=false;engine.budget.debandScale=0;engine.resetBudget();check(engine.budget.temporalAllowed&&engine.budget.debandScale===1,'Reset restores performance budget');
  const adapterInput=document.createElement('canvas');adapterInput.width=128;adapterInput.height=96;adapterInput.currentTime=0;
  const player=new WebGL2Player(adapterInput);await player.setupShaders();player.updateFrame();
- check(player.gl.getParameter(player.gl.CURRENT_PROGRAM)===player.program,'Adapter restores Better xCloud GL program');
- player.refreshPlayer();check(player.gl.getError()===player.gl.NO_ERROR,'Better xCloud settings refresh remains valid');
+ check(player.gl.getParameter(player.gl.CURRENT_PROGRAM)===player.program,'Adapter restores the player GL program');
+ player.updateCanvas();check(player.gl.getError()===player.gl.NO_ERROR,'Copy program uniforms stay valid');
  const count=player.bxEngine.frames;player.updateFrame();check(player.bxEngine.frames===count,'Duplicate source frame skipped');
  BxImageFilter.settings.mode='cas';player.updateFrame();check(player.bxEngine.frames===count+1,'Control change redraws paused frame');
  {const before=player.bxEngine.frames;player.bxTiming.presented=(player.bxTiming.presented||0)+1;player.updateFrame();
@@ -330,7 +330,8 @@ probe=r'''
  document.getElementById('result').textContent=JSON.stringify({passed:checks});
 })().catch(e=>{document.getElementById('result').textContent=JSON.stringify({error:e.message});console.error(e);});
 '''
-original=Path('script.js').read_text();a=original.index('class WebGL2Player');b=original.index('class VideoPlayer',a)
+# Our WebGL2Player (src/player.js) over this page's BaseCanvasPlayer stub (fixed-size canvas).
+original=Path('src/player.js').read_text();a=original.index('class WebGL2Player');b=len(original)
 base="\nconst prefs={'video.processing.sharpness':2,'video.processing':'cas','video.processing.mode':'performance'};function getStreamPref(key){return prefs[key]??'default';}\nclass BaseCanvasPlayer {\n constructor(type,video){this.$video=video;this.$canvas=document.createElement('canvas');this.$canvas.width=128;this.$canvas.height=96;document.body.append(this.$canvas);this.options={processing:'cas',processingMode:'performance',sharpness:2,brightness:100,contrast:100,saturation:100};}\n toFilterId(){return 2;}destroy(){}\n}\n"
 Path('output/playwright').mkdir(parents=True,exist_ok=True)
 Path('output/playwright/filter-harness.html').write_text('<!doctype html><meta charset="utf-8"><pre id="result">Running</pre><script src="../restoration.bundle.js"></script><script>'+base+original[a:b]+''.join(Path('src/'+n).read_text() for n in ('image-filter.js','panel.js','hud.js'))+probe+'</script>')

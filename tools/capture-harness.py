@@ -93,7 +93,8 @@ probe=r'''
  document.getElementById('result').textContent=JSON.stringify({passed:checks});
 })().catch(e=>{document.getElementById('result').textContent=JSON.stringify({error:e.message});console.error(e);});
 '''
-original=Path('script.js').read_text();a=original.index('class WebGL2Player');b=original.index('class VideoPlayer',a)
+# Our WebGL2Player (src/player.js) over this page's BaseCanvasPlayer stub (fixed-size canvas).
+original=Path('src/player.js').read_text();a=original.index('class WebGL2Player');b=len(original)
 base="\nconst prefs={'video.processing.sharpness':2,'video.processing':'cas','video.processing.mode':'performance','video.player.type':'webgl2'};function getStreamPref(key){return prefs[key]??'default';}\nclass BaseCanvasPlayer {\n constructor(type,video){this.$video=video;this.$canvas=document.createElement('canvas');this.$canvas.width=128;this.$canvas.height=96;this.$canvas.style.cssText='width:320px;height:180px';document.body.append(this.$canvas);this.options={processing:'cas',processingMode:'performance',sharpness:2,brightness:100,contrast:100,saturation:100};}\n toFilterId(){return 2;}destroy(){this.isStopped=true;}setTargetFps(t){this.targetFps=t;}\n}\n"
 Path('output/playwright').mkdir(parents=True,exist_ok=True)
 Path('output/playwright/capture-harness.html').write_text('<!doctype html><meta charset="utf-8"><pre id="result">Running</pre><script src="../restoration.bundle.js"></script><script>'+base+original[a:b]+''.join(Path('src/'+n).read_text() for n in ('image-filter.js','panel.js','hud.js'))+probe+'</script>')

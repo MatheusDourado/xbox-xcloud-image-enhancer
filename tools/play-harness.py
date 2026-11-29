@@ -1,7 +1,7 @@
 from pathlib import Path
 # play.xbox.com userscript on a page with the new site's stream structure (docs/play-xbox-com.md):
 # div[data-testid=media-container] > video, srcObject set from a WebRTC loopback on ontrack, as
-# WebRtcStreamV1 does. Loads the built xcloud-image-filter-play.user.js as is.
+# WebRtcStreamV1 does. Loads the built xcloud-enhanced.user.js as is.
 probe=r'''
 (async()=>{
  const checks=[];function check(ok,label){if(!ok)throw new Error(label);checks.push(label);}
@@ -99,4 +99,4 @@ probe=r'''
 })().catch(e=>{document.getElementById('result').textContent=JSON.stringify({error:e.message});console.error(e);});
 '''
 Path('output/playwright').mkdir(parents=True,exist_ok=True)
-Path('output/playwright/play-harness.html').write_text('<!doctype html><meta charset="utf-8"><pre id="result">Running</pre><script src="../../xcloud-image-filter-play.user.js"></script><script>'+probe+'</script>',encoding='utf-8')
+Path('output/playwright/play-harness.html').write_text('<!doctype html><meta charset="utf-8"><pre id="result">Running</pre><script src="../../xcloud-enhanced.user.js"></script><script>'+probe+'</script>',encoding='utf-8')

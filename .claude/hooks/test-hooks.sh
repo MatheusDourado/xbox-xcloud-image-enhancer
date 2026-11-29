@@ -18,7 +18,7 @@ expect() { # expect <code> <hook> <json> <label>
 for c in 'git push --force origin x' 'git push -f' 'git push origin +main' 'git push origin main' \
          'git push origin HEAD:main' 'git reset --hard HEAD~1' 'git clean -fdx' 'rm -rf src' 'rm -fr /tmp/x' \
          'bash -c "git push -f"' 'cd x && git reset --hard' 'git -C . push --force-with-lease origin x' \
-         'echo x > better-xcloud-image-filter.user.js' 'echo x >> ./script.js' 'echo x > "script.js"' "sed -i '' s/a/b/ script.js" 'git checkout -- .' 'git restore .' \
+         'echo x > xcloud-enhanced.user.js' 'echo x >> ./script.js' 'echo x > "script.js"' "sed -i '' s/a/b/ script.js" 'git checkout -- .' 'git restore .' \
          'git commit -m "x" && git push -f' "sh -c 'git reset --hard'" 'eval "rm -rf build"' \
          'git push "--force" origin x' 'git push origin "main"' 'bash -x -c "git push -f"' 'bash --login -c "git push -f"' \
          'echo "git push -f" | bash' "bash <<EOF
@@ -28,7 +28,7 @@ EOF" 'rm --recursive --force src' '/bin/bash -c "git push -f"' 'rm -r -f src' 'r
 done
 for c in 'git push origin MatheusDourado/x' 'git push -u origin feat/y' 'git status' 'rm -f output/tmp.txt' \
          'git reset --soft HEAD~1' 'git diff -- script.js' 'cat script.js | head' 'tools/check.sh rapido' 'git checkout -b nova' \
-         'grep -c x script.js 2>&1 | tail -1' 'node --check xcloud-image-filter-play.user.js > /dev/null' \
+         'grep -c x script.js 2>&1 | tail -1' 'node --check xcloud-enhanced.user.js > /dev/null' \
          'git commit -m "fix: guarda bloqueia git push --force e rm -rf"' 'git push -u origin main-hotfix' \
          'git commit --message="docs: git reset --hard"' 'rm -r build' \
          "git commit -F - <<'EOF'
@@ -42,7 +42,7 @@ docs: explicar git reset --hard
 EOF"; do
   expect 0 guard.sh "$(bash_json "$c")" "deixa: $c"
 done
-for f in better-xcloud-image-filter.user.js xcloud-image-filter-play.user.js output/restoration.bundle.js script.js; do
+for f in xcloud-enhanced.user.js output/restoration.bundle.js script.js; do
   expect 2 guard.sh "$(file_json Edit "$root/$f")" "bloqueia Edit: $f"
   expect 2 guard.sh "$(file_json Write "$root/$f")" "bloqueia Write: $f"
 done
