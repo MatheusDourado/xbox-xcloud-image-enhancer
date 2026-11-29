@@ -559,3 +559,18 @@ test('frames left untreated by a busy GPU are counted in the segment of the meas
  const a=api(),d=a.createDiagnostics(),b=a.createBudget(),s=a.normalize({});d.busy(3);
  d.start();d.frame(a.segmentConfig(s,b,64,36,64,36,0,false,true,'webgl2'),0);d.busy(2);d.busy(0);d.busy(1);d.stop();
  assert.equal(d.report().segments[0].gpuBusySkipped,3);});
+// Audit 10.2.4 E4: the temporal path reads the previous raw frame from the other of two upload textures, not from a
+// full-size copy made every frame.
+test('temporal frames reuse the previous upload instead of copying it',()=>{
+ const a=api(),uploads=[],base=renderGl();let bound=null,id=0;
+ const gl=new Proxy(base,{get(t,k){if(k==='createTexture')return ()=>({id:++id});if(k==='bindTexture')return (_,tex)=>{bound=tex;};
+  if(k==='texImage2D')return (...args)=>{if(args.length===6)uploads.push(bound);};return t[k];}});
+ const d=a.createDiagnostics(),e=new a.Engine(gl,{...shaderSet,downsample:shaderSet.copy},{diagnostics:d}),video={videoWidth:64,videoHeight:36},s=a.normalize({temporal:.5,deband:.6});
+ const draws=[],draw=e.draw.bind(e);e.draw=(name,target,w,h,textures={},u)=>{draws.push({name,textures});return draw(name,target,w,h,textures,u);};
+ d.start();for(let i=0;i<3;i++)assert.ok(e.render(video,64,36,s,i/30));d.stop();
+ const seq=d.report().segments.flatMap(x=>x.passes.map(p=>p.sequence));
+ assert.ok(seq.length&&seq.every(q=>/downsample,cut,motion,temporal/.test(q)&&!/copy/.test(q)),JSON.stringify(seq));
+ assert.equal(uploads.length,3);assert.notEqual(uploads[0],uploads[1]);assert.equal(uploads[0],uploads[2],'two upload textures alternate');
+ const motion=draws.filter(x=>x.name==='motion');assert.equal(motion[1].textures.fullSource,uploads[1]);assert.equal(motion[1].textures.fullPrevious,uploads[0],'the previous raw frame is the other upload');
+ assert.equal(Object.keys(e.targets).some(k=>k.startsWith('raw')),false,'no raw copies are allocated');
+ const plain=a.normalize({deband:.6});uploads.length=0;e.render(video,64,36,plain,.2);e.render(video,64,36,plain,.233);assert.equal(uploads[0],uploads[1],'without temporal one upload texture is enough');});
