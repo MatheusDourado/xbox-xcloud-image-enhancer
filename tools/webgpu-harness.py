@@ -67,8 +67,28 @@ html = r'''<!doctype html><meta charset="utf-8"><pre id="result">Running</pre>
    for(const compute of [true,false]){gpu.computeSpatial=compute;const frame=new VideoFrame(input,{timestamp:0});const ok=gpu.render(frame,o.width,o.height,st,1);frame.close();
     const d=diff(a,ok?await gpu.read('canvas'):new Uint8Array(0));report.videoFrame[name+(compute?' compute':' copy')]=d;if(!ok||!close(d))bad.push({name,compute,d});}}
   gpu.computeSpatial=false;check(!bad.length,'VideoFrame through importExternalTexture (compute tile and copy) matches the canvas upload',bad);}
- // Frames the WebGPU renderer hands back: neural restoration and temporal stay in WebGL2.
- for(const s of [{temporal:.5},{neural:1}]){const st={...base,...s,output:'native'};check(!gpu.supports(st,W,H,W,H)&&!gpu.render(input,W,H,st,1),'WebGPU hands back '+Object.keys(s)[0],s);}
+ // Frames the WebGPU renderer hands back: neural restoration stays in WebGL2.
+ {const st={...base,neural:1,output:'native'};check(!gpu.supports(st,W,H,W,H)&&!gpu.render(input,W,H,st,1),'WebGPU hands back neural',st);}
+ // Audit 10.2.4: temporal (motion search, history) and the separate AA after it, frame by frame against WebGL2, on a
+ // moving input. The temporal pipelines compile on first use; until then supports() is false and WebGL2 draws.
+ {const until=async f=>{for(let i=0;i<250&&!f();i++)await new Promise(r=>setTimeout(r,20));return f();};
+  check(await until(()=>gpu.temporalReady()),'Temporal pipelines compile');
+  const seq=document.createElement('canvas');seq.width=W;seq.height=H;const sc=seq.getContext('2d');
+  const paint=f=>{sc.drawImage(input,0,0);sc.fillStyle='#e0d020';for(let i=0;i<6;i++)sc.fillRect((i*21+f*2)%W,(i*13+f)%H,7,4);sc.fillStyle='#102040';sc.fillRect(20+f*3,30,12,12);};
+  const bad=[];report.temporal={};
+  for(const [name,s,output,paced] of [['temporal',{deband:.6,chroma:.75,temporal:.5},'native'],['temporal + AA + EASU',{deband:.3,temporal:.8,antialias:.5,cleanup:.5,detail:.2},'144'],
+   ['temporal, Quality',{deband:.6,temporal:.5,processingMode:'quality'},'144'],['temporal + Fluidez slots',{deband:.6,chroma:.75,temporal:.5},'144',true],['temporal + AA, no spatial',{temporal:.5,antialias:.5},'native']]){
+   const o=BxRestoration.outputSize(W,H,output);glc.width=gpc.width=o.width;glc.height=gpc.height=o.height;const st={...base,...s,output};glE.resetHistory();gpu.resetHistory();
+   for(let f=0;f<6;f++){paint(f);const t=1+f/30;
+    if(paced){glE.render(seq,o.width,o.height,st,t,false,'pacedG'+(f%3),true);glE.present('pacedG'+(f%3));}else glE.render(seq,o.width,o.height,st,t);const a=glRead();
+    const ok=paced?gpu.render(seq,o.width,o.height,st,t,false,'paced'+(f%3),true)&&gpu.present('paced'+(f%3)):gpu.render(seq,o.width,o.height,st,t);
+    const d=diff(a,ok?await gpu.read('canvas'):new Uint8Array(0));report.temporal[name+' #'+f]=d;if(!ok||!close(d))bad.push({name,f,d});}
+   if(paced){check(!Object.keys(gpu.targets).some(k=>k.startsWith('paced')&&(gpu.targets[k]===gpu.targets.history0||gpu.targets[k]===gpu.targets.history1)),'The temporal history never becomes a pacer slot');gpu.releasePaced();glE.releasePaced();}}
+  check(!bad.length,'Temporal and the separate AA match WebGL2 frame by frame (motion, history, Quality, Fluidez slots)',bad);
+  // The comparison exercises the blend: on this moving input the temporal frame differs from the same frame without it.
+  {glc.width=gpc.width=W;glc.height=gpc.height=H;const st={...base,deband:.6,chroma:.75,temporal:1,output:'native'};glE.resetHistory();for(let f=0;f<6;f++){paint(f);glE.render(seq,W,H,st,1+f/30);}
+   const a=glRead();glE.resetHistory();glE.render(seq,W,H,{...st,temporal:0},2);const d=diff(a,glRead());check(d.mean>.01&&d.max>=2,'Temporal changes the moving image (the test is not comparing two pass-throughs)',d);}
+  check(gpu.supports({...base,temporal:.5,output:'native'},W,H,W,H),'WebGPU draws temporal frames');}
  check(gpu.supports({...base,deband:.6,output:'native'},W,H,W,H),'WebGPU draws the default frame');
  // Pipeline variants: a new spatial profile draws with the generic pipeline until its variant is ready, same bytes.
  {glc.width=gpc.width=W;glc.height=gpc.height=H;const st={...base,deband:.3,detail:.1,cleanup:.2,output:'native'};

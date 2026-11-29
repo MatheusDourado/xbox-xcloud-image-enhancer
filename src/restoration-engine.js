@@ -486,8 +486,8 @@
   function sgsrSource(code,precision){const at=code.indexOf('\n');return code.slice(0,at+1)+'#define SGSR_PRECISION '+precision+'\n'+code.slice(at+1);}
   // What one frame runs, shared by the WebGL2 and WebGPU renderers (Spec 4): the filters left on by the
   // budget and their strengths, the scaler and the last pass with its uniforms. Each renderer only turns
-  // this into draws. Neural restoration, temporal and the separate AA pass after it are WebGL2-only
-  // (gl: true); the WebGPU renderer hands such a frame back to WebGL2 (rendererSupports).
+  // this into draws. Neural restoration is WebGL2-only (gl: true); the WebGPU renderer hands such a frame back to
+  // WebGL2 (rendererSupports). Temporal and the separate AA run on both since the 10.2.4 audit.
   // floatTargets: whether Qualidade gets 16-bit float targets (then the spatial pass does not dither).
   function framePlan(s,budget,w,h,outW,outH,floatTargets,diagnostic=false){
     const filtered=s.mode==='filtered',quality=s.processingMode==='quality',plan={filtered,quality,neural:0,spatial:null,temporal:0,antialias:0,scaler:null,final:null,gl:false};
@@ -514,7 +514,7 @@
     else{const method=s.sharpening==='native'?s.processing:s.sharpening;
       const name=s.mode!=='original'&&method==='rcas'?'rcas':filtered?'casFiltered':'cas';
       plan.final={name,key:'data',filterId:method==='usm'?1:2,uniforms:{iResolution:[outW,outH],qualityMode:filtered&&quality,rcasStrength:s.sharpness/10,haloMargin:(2+s.sharpness)/255,noiseFloor:s.noiseFloor/255,lumaSharpen:s.lumaSharpen,sharpenFactor:s.mode==='original'?0:s.mode==='cas'?s.sharpness/1.2:s.sharpness/(quality?1:1.2),brightness:1,contrast:filtered?s.contrast:1,saturation:filtered?s.saturation:1,shadows:filtered?s.shadows:0,deband:filtered?s.deband*budget.debandScale:0,diagnostic}};}
-    plan.gl=plan.neural>0||plan.temporal>0;
+    plan.gl=plan.neural>0;
     return plan;
   }
   // Whether the WebGPU renderer draws this plan; otherwise the frame goes to WebGL2 (same image).

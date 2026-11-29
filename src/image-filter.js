@@ -380,7 +380,8 @@
   if(!player.bxGpu&&!player.bxGpuFailed){if(globalThis.BxWebGPU?.supported())startGpu(player);else{player.bxGpuFailed=true;Object.assign(status.renderer,{state:'fallback',reason:t('WebGPU indisponível neste navegador: usando WebGL2')});}}
   const g=player.bxGpu,ready=g?.state==='ready'&&!g.engine.failed,ok=ready&&g.engine.supports(renderSettings,w,h,w,h);
   setRenderer(player,ok?g.engine:player.bxEngine);
-  if(ready)status.renderer.reason=ok?'':t('Temporal e Reconstrução neural só rodam no WebGL2: usando WebGL2');
+  // Not drawable yet: neural restoration (WebGL2 only), or the temporal pipelines still compiling.
+  if(ready)status.renderer.reason=ok?'':renderSettings.mode==='filtered'&&renderSettings.neural>0?t('Reconstrução neural só roda no WebGL2: usando WebGL2'):t('Preparando o WebGPU (compilação dos shaders)');
  }
  const proto=WebGL2Player.prototype,setup=proto.setupShaders,frame=proto.updateFrame,destroy=proto.destroy;
  // Restores Better xCloud's GL state and draws the frame with its original updateFrame (untreated).

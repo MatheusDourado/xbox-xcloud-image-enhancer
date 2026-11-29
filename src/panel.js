@@ -907,7 +907,7 @@
   // has met both acceptance criteria on that GPU. A failure falls back to WebGL2 without a reload.
   els.renderer = choice({key: 'renderer', label: t('Renderizador'), tag: 'EXP', opts: [['auto', 'Auto'], ['webgl2', 'WebGL2'], ['webgpu', 'WebGPU']], hint: v => t(({
    auto: 'Escolhe o WebGL2, salvo numa GPU em que o WebGPU já foi medido com imagem igual e custo igual ou menor.', webgl2: 'O renderizador de sempre.',
-   webgpu: 'Mesmos filtros em WebGPU: lê o quadro sem cópia e mede a GPU com timestamp. Temporal e Reconstrução neural continuam no WebGL2. Se falhar, volta ao WebGL2 sem recarregar.'})[v] || '')});
+   webgpu: 'Mesmos filtros em WebGPU, temporal incluído: lê o quadro sem cópia e mede a GPU com timestamp. A Reconstrução neural continua no WebGL2. Se falhar, volta ao WebGL2 sem recarregar.'})[v] || '')});
   els.rendererOut = out('renderer'); els.renderer.row.append(els.rendererOut);
   // play.xbox.com only (src/play/prelude.js, docs/play-xbox-com.md): what the play request asks of the server and the
   // decoding time the site reports to it. Both are read when a game starts.
