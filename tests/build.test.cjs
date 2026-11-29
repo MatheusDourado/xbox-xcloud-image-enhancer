@@ -11,7 +11,7 @@ test('single userscript matches both origins',()=>{const h=header();
  assert.match(h,/^\/\/ @run-at\s+document-start$/m);assert.match(h,/^\/\/ @noframes$/m);assert.match(h,/^\/\/ @license\s+MIT$/m);
  assert.match(h,/^\/\/ @description\s+.*redphx/m);});
 test('no Better xCloud runtime code is shipped',()=>{const s=source();
- for(const word of ['class VideoPlayer','StreamPlayerManager','BX_FLAGS'])assert.ok(!s.includes(word),word);});
+ for(const word of ['class VideoPlayer','StreamPlayerManager','getGlobalPref(','getStreamPref(','BX_FLAGS'])assert.ok(!s.includes(word),word);});
 test('the treatment only runs on play.xbox.com',()=>{
  const window={history:{pushState(){},replaceState(){}},addEventListener(){},location:{hostname:'www.xbox.com',pathname:'/pt-BR/games',replace(){throw new Error('redirected');}}};
  const context={window,location:window.location,history:window.history,console};

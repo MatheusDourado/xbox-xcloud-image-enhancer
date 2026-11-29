@@ -66,12 +66,11 @@ probe=r'''
  BxImageFilter.settings.sharpness=5;player.updateFrame();const withSharp=readPlayer();
  check(player.bxTimes.length===pacingCount,'Redrawing the same frame after a setting change does not count as a new video frame');
  check(withSharp.some((v,i)=>v!==noSharp[i]),'Panel sharpness changes actual filtered pixels');check(player.bxEngine.frames===beforeSharpCount+1,'Panel sharpness redraws unchanged video frame');
- prefs['video.processing.sharpness']=9;player.updateFrame();check(player.bxEngine.frames===beforeSharpCount+1,'Native sharpness slider does not override the panel');
  BxImageFilter.settings.mode='cas';player.updateFrame();const refFive=readPlayer();BxImageFilter.settings.sharpness=1;player.updateFrame();
  check(readPlayer().some((v,i)=>v!==refFive[i]),'CAS-only reference follows panel sharpness');BxImageFilter.settings.mode='filtered';BxImageFilter.settings.sharpness=5;player.updateFrame();
- prefs['video.processing.mode']='quality';player.updateFrame();check(player.gl.getError()===player.gl.NO_ERROR,'Native quality mode remains valid');
+ BxImageFilter.settings.processingMode='quality';player.updateFrame();check(player.gl.getError()===player.gl.NO_ERROR,'Quality processing mode remains valid');
  const qualityPixels=readPlayer();check(Math.abs(qualityPixels[(40*128+20)*4]-85)<=1,'Quality halo limiter preserves uniform region luminance');
- const menu=document.createElement('section');document.body.append(menu);BxImageFilter.mountControls(menu);
+ const menu=document.createElement('section');document.body.append(menu);BxImageFilter.panel.mount(menu);
  check(menu.querySelector('[data-bx-restoration="v10.2.6"]')&&!document.getElementById('bx-image-filter-panel'),'Controls mount inside supplied Better xCloud menu');
  const sleep=ms=>new Promise(r=>setTimeout(r,ms)),root=menu.querySelector('.bxif-panel');
  // Better xCloud's D-pad on a focused range: value = parseInt(value) + parseInt(step) * dir, then a non-bubbling 'input'.
@@ -90,7 +89,7 @@ probe=r'''
   check(/apaga textura/.test(hintOf('deband'))&&/borra bordas suaves de baixo contraste/.test(hintOf('deband')),'Deband hint keeps the texture warning and adds low-contrast edges');
   const timer=BxImageFilter.status.measurement==='gpu';await new Promise(r=>setTimeout(r,700));const text=menu.querySelector('.bxif-panel').textContent;
   check(timer?/Equilíbrio padrão/.test(hintOf('gpuBudget'))&&/Acima do limite \(p95\)/.test(hintOf('gpuBudget'))&&/Tratamento \(GPU p95\)/.test(text):/3, 6 e 10 ms se comportam igual/.test(hintOf('gpuBudget'))&&!/Equilíbrio padrão/.test(hintOf('gpuBudget'))&&/Tratamento \(GPU ≈ fence, p95\)/.test(text),'Budget hint and GPU label follow the measurement kind ('+BxImageFilter.status.measurement+')');
-  const m=menu.querySelector('input[data-bxif-key=sharpening]');m.value='3';m.dispatchEvent(new InputEvent('input'));check(/Segue o Processamento do menu do Better xCloud/.test(hintOf('sharpening')),'Nativo hint follows the Better xCloud menu on the old site');m.value='0';m.dispatchEvent(new InputEvent('input'));}
+  const m=menu.querySelector('input[data-bxif-key=sharpening]');check(m.max==='2','Método offers USM, CAS and RCAS only');m.value='0';m.dispatchEvent(new InputEvent('input'));}
  const sharpening=menu.querySelector('input[data-bxif-key=sharpening]');choose(sharpening,2);player.updateFrame();
  check(BxImageFilter.settings.sharpening==='rcas'&&player.gl.getError()===player.gl.NO_ERROR,'RCAS selector renders through native adapter');
  const measure=[...menu.querySelectorAll('button')].find(b=>b.textContent==='Iniciar medição');await measure.onclick();
@@ -107,9 +106,9 @@ probe=r'''
   check(Array.isArray(exported.events)&&exported.eventsTruncated===false&&exported.sampleLimit.events===500,'Report has a bounded event list');
   check(exported.status.resolution===BxImageFilter.status.resolution&&'adaptation' in exported.status&&'display' in exported.status&&exported.status.renderer.active==='webgl2','Report status carries adaptation, display, resolution and the renderer');
   check('gpu' in exported.metadata&&typeof exported.metadata.parallelCompile==='boolean'&&['highp','mediump'].includes(exported.metadata.spatialPrecision)&&Number.isFinite(exported.metadata.warmMs),'Report metadata names the GPU, the spatial precision, parallel compilation and the warm-up time');}
- choose(sharpening,3);check(BxImageFilter.settings.sharpening==='native','Method choice cycles to the native processing');
- const slider=menu.querySelector('input[data-bxif-key=cleanup]');slider.value='70';slider.dispatchEvent(new InputEvent('input'));check(BxImageFilter.settings.cleanup===.7,'Native menu controls persist settings');
- const menu2=document.createElement('section');document.body.append(menu2);BxImageFilter.mountControls(menu2);check(menu2.querySelector('input[data-bxif-key=cleanup]').value==='70'&&!menu.querySelector('[data-bx-restoration]')&&menu2.querySelector('.bxif-panel')===root,'Rebuilt menu retains controls and settings');
+ choose(sharpening,0);check(BxImageFilter.settings.sharpening==='usm','Method choice returns to USM');
+ const slider=menu.querySelector('input[data-bxif-key=cleanup]');slider.value='70';slider.dispatchEvent(new InputEvent('input'));check(BxImageFilter.settings.cleanup===.7,'Panel controls persist settings');
+ const menu2=document.createElement('section');document.body.append(menu2);BxImageFilter.panel.mount(menu2);check(menu2.querySelector('input[data-bxif-key=cleanup]').value==='70'&&!menu.querySelector('[data-bx-restoration]')&&menu2.querySelector('.bxif-panel')===root,'Rebuilt menu retains controls and settings');
  menu2.scrollIntoView();
  // Gamepad: integer steps change Nitidez by 0.5 and switch the panel to the focus-ring style.
  {const sh=menu2.querySelector('input[data-bxif-key=sharpness]');sh.focus();const before=BxImageFilter.settings.sharpness;pad(sh,1);
@@ -178,7 +177,7 @@ probe=r'''
   check(!player.bxTiming.pacer&&!Object.keys(player.bxEngine.targets).some(n=>n.startsWith('paced')),'Turning Fluidez off releases its textures and loop');
   const copyButton=[...menu2.querySelectorAll('button')].find(b=>b.textContent==='Copiar configuração');copyButton.click();await new Promise(r=>setTimeout(r,200));
   const exported=JSON.parse(menu2.querySelector('textarea').value);
-  check(exported.treatment&&'smoothing' in exported.treatment&&'stream.video.resolution' in exported.betterXcloud&&exported.build==='6.7.12-imagefilter.10.2.6','Copy configuration exports treatment and Better xCloud settings');
+  check(exported.treatment&&'smoothing' in exported.treatment&&!('betterXcloud' in exported)&&exported.build==='6.7.12-imagefilter.10.2.6','Copy configuration exports the treatment, without Better xCloud settings');
   check(exported.status.neural==='off'&&['gpu','cadence'].includes(exported.status.measurement),'Copy configuration carries the neural state and the measurement kind');
   check(!menu2.querySelector('[aria-label="Codec (teste)"]')&&!menu2.querySelector('[data-bxif-key=refreshRate]'),'No codec test; refresh-rate control only inside the Android app');
   delete window.STATES;}
@@ -227,12 +226,6 @@ probe=r'''
   check(useAuto,'Actionable output warning is visible (actionable warnings are never hidden behind +N)');
   useAuto.click();
   check(BxImageFilter.settings.output==='auto'&&menu2.querySelector('input[data-bxif-key=output]').getAttribute('aria-valuetext')==='Auto','Usar Auto changes the setting and its control at once');
-  // 'Ir para Renderizador' reaches Better xCloud's controller-friendly select (hidden <select>, '>' button in nearby.focus).
-  {const row=document.createElement('div');row.prefKey='video.player.type';const wrap=document.createElement('div');wrap.className='bx-select';
-   const sel=document.createElement('select');sel.style.cssText='position:absolute;top:-9999px;left:-9999px;visibility:hidden';const next=document.createElement('button');next.textContent='>';
-   wrap.append(sel,next);wrap.nearby={focus:next};row.append(wrap);menu2.prepend(row);
-   await sleep(600);const go=[...menu2.querySelectorAll('.bxif-warns button')].find(b=>b.textContent==='Ir para Renderizador');
-   check(go,'Renderer warning offers its action');go.click();check(document.activeElement===next,'Ir para Renderizador focuses the controller-friendly selector');row.remove();}
   // Documented null fields never print undefined/NaN.
   {const net=BxImageFilter.status.net;BxImageFilter.status.net={codec:null,profile:null,fpsReceived:null,decoder:'unknown',implementation:null,decodeMs:null,bufferMs:null,rttMs:null,bitrateMbps:null,lossPct:null,qp:null,framesDropped:null,freezes:null,width:null,height:null};
    const fl=BxImageFilter.status.fluidity;BxImageFilter.status.fluidity={mode:'balanced',extraMs:null,dropped:0};BxImageFilter.status.adaptive=null;
@@ -332,6 +325,6 @@ probe=r'''
 '''
 # Our WebGL2Player (src/player.js) over this page's BaseCanvasPlayer stub (fixed-size canvas).
 original=Path('src/player.js').read_text();a=original.index('class WebGL2Player');b=len(original)
-base="\nconst prefs={'video.processing.sharpness':2,'video.processing':'cas','video.processing.mode':'performance'};function getStreamPref(key){return prefs[key]??'default';}\nclass BaseCanvasPlayer {\n constructor(type,video){this.$video=video;this.$canvas=document.createElement('canvas');this.$canvas.width=128;this.$canvas.height=96;document.body.append(this.$canvas);this.options={processing:'cas',processingMode:'performance',sharpness:2,brightness:100,contrast:100,saturation:100};}\n toFilterId(){return 2;}destroy(){}\n}\n"
+base="\n\nclass BaseCanvasPlayer {\n constructor(type,video){this.$video=video;this.$canvas=document.createElement('canvas');this.$canvas.width=128;this.$canvas.height=96;document.body.append(this.$canvas);this.options={processing:'cas',processingMode:'performance',sharpness:2,brightness:100,contrast:100,saturation:100};}\n toFilterId(){return 2;}destroy(){}\n}\n"
 Path('output/playwright').mkdir(parents=True,exist_ok=True)
 Path('output/playwright/filter-harness.html').write_text('<!doctype html><meta charset="utf-8"><pre id="result">Running</pre><script src="../restoration.bundle.js"></script><script>'+base+original[a:b]+''.join(Path('src/'+n).read_text() for n in ('image-filter.js','panel.js','hud.js'))+probe+'</script>')

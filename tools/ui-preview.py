@@ -1,8 +1,7 @@
-"""Visual preview of the image-filter panel and in-game HUD inside a mock Better xCloud settings dialog.
+"""Visual preview of the image-filter panel (in the play.xbox.com host's dialog) and the in-game HUD.
 
-Writes output/playwright/ui-preview.html: the real Better xCloud 6.7.12 CSS (extracted from script.js),
-a mock of the video settings tab (native rows around our panel, mounted exactly where Better xCloud
-calls it), the shared bundle with a stub WebGL2Player, src/image-filter.js + panel.js + hud.js, a fake
+Writes output/playwright/ui-preview.html: the built xcloud-enhanced.user.js (host, panel, HUD, our
+WebGL2Player), the host's panel dialog opened over a drawn game frame, a fake
 WebRTC getStats (H264 High, ~16 Mb/s, QP ~28, occasional loss) and fake frame pacing so every
 indicator has a value. Then takes Playwright screenshots (phone 853x394 @3.25, TV 1920x1080 and
 1280x720, warnings, no stream, gamepad focus).
@@ -20,42 +19,11 @@ ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / 'output/playwright/ui-preview.html'
 
 
-def better_xcloud_css():
-    """Better xCloud's CSS extracted from script.js, without the remote font."""
-    source = (ROOT / 'script.js').read_text()
-    start = source.index("function addCss() {let css = '") + len("function addCss() {let css = '")
-    end = source.index("';if (getGlobalPref(\"ui.reduceAnimations\"))", start)
-    css = source[start:end].replace("\\'", "'")
-    # No network: drop the remote promptfont.
-    head, _, rest = css.partition('@font-face{')
-    return head + rest.split('}', 1)[1]
-
-
-def webgl2_player():
-    """Source of Better xCloud's WebGL2Player class, cut from script.js."""
-    source = (ROOT / 'script.js').read_text()
-    a = source.index('class WebGL2Player')
-    return source[a:source.index('class VideoPlayer', a)]
-
-
-BASE = r'''
-const prefs={'video.player.type':'webgl2','video.processing':'cas','video.processing.mode':'performance','video.processing.sharpness':2,'video.ratio':'16:9','video.maxFps':60,
- 'stream.video.resolution':'1080p','stream.video.codecProfile':'high','stream.video.maxBitrate':0,'server.region':'default','userAgent.profile':'default'};
-function getStreamPref(key){return prefs[key]??'default';}
-function getGlobalPref(key){return prefs[key];}
-class BaseCanvasPlayer {
- constructor(type,video){this.$video=video;this.$canvas=document.createElement('canvas');this.$canvas.width=128;this.$canvas.height=96;this.$canvas.style.cssText='position:fixed;left:-500px;top:0;width:128px;height:96px';document.body.append(this.$canvas);
-  this.options={processing:'cas',processingMode:'performance',sharpness:2,brightness:100,contrast:100,saturation:100};}
- toFilterId(){return 2;}destroy(){}
-}
-'''
-
 PRELUDE = r'''
 // Scene from the URL hash, applied before the adapter loads its saved settings.
 const Q=Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
 const SCENE=Q.scene||'normal',DEVICE=Q.device||'phone';
 try{localStorage.clear();}catch{}
-if(SCENE==='warnings'){prefs['stream.video.maxBitrate']=6*1024000;prefs['stream.video.resolution']='720p';}
 if(DEVICE==='phone')window.BxAndroid={getRefreshRates:()=>'[60,90,120]',getRefreshRate:()=>Number(Q.hz??120),setRefreshRate(v){this._r=v;},getAppInfo:()=>'{"version":"9.7"}'};
 '''
 
@@ -82,31 +50,6 @@ PREVIEW = r'''
   g.strokeStyle='rgba(255,255,255,.7)';g.lineWidth=2*u;g.fillStyle='rgba(20,30,25,.55)';g.beginPath();g.arc(x0+vw-52*u,y0+52*u,34*u,0,7);g.fill();g.stroke();
   g.fillStyle='#fff';g.font=`bold ${26*u}px sans-serif`;g.textAlign='right';g.fillText('142',x0+vw-30*u,y0+vh-30*u);g.font=`${10*u}px sans-serif`;g.fillText('KM/H',x0+vw-30*u,y0+vh-18*u);
   g.restore();
- }
- // ---- the Better xCloud settings dialog (video tab), built like SettingsDialog does ----
- function row(pref,label,control){const r=E('label','bx-settings-row',{for:'bx_setting_'+pref.replace(/\./g,'-')},E('span','bx-settings-label',{},label),control);r.prefKey=pref;return r;}
- function select(text,sub){const lab=E('label',null,{},text);if(sub)lab.append(E('span',null,{},sub));
-  return E('div','bx-select',{'data-controller-friendly':'true'},E('button','bx-button bx-focusable',{tabindex:'0'},'<'),E('div',null,{},lab),E('button','bx-button bx-focusable',{tabindex:'0'},'>'));}
- function stepper(v,suffix=''){const r=E('input',null,{type:'range',min:'0',max:'10',value:String(v),tabindex:'-1'});
-  return E('div','bx-number-stepper',{},E('div',null,{},E('button','bx-button bx-focusable',{tabindex:'0'},'-'),E('span',null,{},v+suffix),E('button','bx-button bx-focusable',{tabindex:'0'},'+')),r);}
- function buildDialog(){
-  const overlay=document.getElementById('overlay'),nav=document.getElementById('nav');
-  const tabs=E('div','bx-settings-tabs bx-hide-scroll-bar');for(let i=0;i<6;i++)tabs.append(E('div','bxp-tab'+(i===1?' bxp-active':''),{tabindex:'0'}));
-  const tabsC=E('div','bx-settings-tabs-container',{},tabs,E('div',null,{},E('button','bx-button',{},'↻'),E('button','bx-button',{},'×')));
-  const sel=E('div','bx-stream-settings-selection',{},E('div',null,{},select('Todos os jogos','Configurações de stream')),E('p','bx-gone',{},'Q: restaurar configuração destacada'));
-  const group=E('div',null,{'data-tab-group':'stream'});
-  const tc=E('div','bx-settings-tab-content',{},group);
-  const contents=E('div','bx-settings-tab-contents',{},sel,tc);
-  nav.append(E('div','bx-settings-dialog',{},tabsC,contents));
-  group.append(E('h2',null,{},E('span',null,{},'Áudio')),row('audio.volume','Volume',stepper(100,'%')),E('h2',null,{},E('span',null,{},'Vídeo')));
-  group.append(row('video.player.type','Renderizador',select(prefs['video.player.type']==='webgl2'?'WebGL2':'Padrão')),row('video.maxFps','Limite de FPS',stepper(60)),
-   row('video.player.powerPreference','Preferência de energia',select('Alto desempenho')),row('video.processing','Processamento',select('AMD FidelityFX CAS')),
-   row('video.processing.mode','Modo de processamento',select('Desempenho')),row('video.ratio','Proporção',select('16:9 (padrão)')),row('video.position','Posição',select('Centro (padrão)')),
-   row('video.processing.sharpness','Nitidez',stepper(2)));
-  // Better xCloud calls our menu function here, while it renders the tab.
-  api.mountControls(group);
-  group.append(row('video.saturation','Saturação',stepper(100,'%')),row('video.contrast','Contraste',stepper(100,'%')),row('video.brightness','Brilho',stepper(100,'%')));
-  return contents;
  }
  // ---- fake telemetry and pacing ----
  let seed=11;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647,gauss=()=>{let s=0;for(let i=0;i<6;i++)s+=rnd();return (s-3)/1.2;};
@@ -140,13 +83,12 @@ PREVIEW = r'''
  // ---- scene setup ----
  window.preview={
   ready:false,
-  scroll(sel,offset=8){const c=document.querySelector('.bx-settings-tab-contents'),t=typeof sel==='string'?document.querySelector(sel):sel;if(!c||!t)return;
-   const stickyH=document.querySelector('.bx-stream-settings-selection').offsetHeight;c.scrollTop+=t.getBoundingClientRect().top-c.getBoundingClientRect().top-stickyH-offset;},
+  scroll(sel,offset=8){const c=document.querySelector('.bxif-play-dialog'),t=typeof sel==='string'?document.querySelector(sel):sel;if(!c||!t)return;
+   c.scrollTop+=t.getBoundingClientRect().top-c.getBoundingClientRect().top-offset;},
   open(list){for(const s of document.querySelectorAll('.bxif-sec')){const want=list.includes(s.dataset.sec),is=s.hasAttribute('data-open');if(want!==is)s.querySelector('.bxif-sec-head').click();}},
-  dialog(show){for(const id of ['overlay','nav'])document.getElementById(id).style.display=show?'':'none';},
-  statsBar(pos){const b=document.querySelector('.bx-stats-bar');b.dataset.position=pos||'top-right';b.classList.toggle('bx-gone',!pos);},
+  dialog(show){api.playHost.toggle(show);},
   gamepadFocus(sel){document.documentElement.dataset.activeInput='gamepad';const el=document.querySelector(sel);el.focus({preventScroll:true});return !!el;},
-  // Better xCloud's D-pad rule on a focused range.
+  // The D-pad rule on a focused range (inherited from Better xCloud's menu).
   pad(dir){const r=document.activeElement;r.value=(parseInt(r.value)+parseInt(r.step)*dir).toString();r.dispatchEvent(new InputEvent('input'));},
  };
  window.addEventListener('resize',drawGame);
@@ -155,12 +97,9 @@ PREVIEW = r'''
    drawGame();
    const patch={hud:Q.hud||'off',hudPosition:Q.pos||'top-left',fluidity:Q.fluidity||'balanced',capture:Q.capture||'direct'};
    if(warn)patch.output='1440';
-   if(Q.ratio)prefs['video.ratio']=Q.ratio;
    api.update(patch);
-   if(SCENE!=='nostream'){const src=document.createElement('canvas');src.width=192;src.height=108;src.currentTime=0;const p=new WebGL2Player(src);await p.setupShaders();p.updateFrame();}
    fakeFrames();setInterval(fakeFrames,100);
-   const contents=buildDialog();
-   if(Q.dialog==='0')preview.dialog(false);
+   preview.dialog(Q.dialog!=='0');
    preview.open((Q.open??'fluidez,nitidez').split(','));
    api.hud.update();
    preview.ready=true;
@@ -173,29 +112,16 @@ CSS = r'''
 html,body{margin:0;height:100%;background:#000;overflow:hidden}
 #game{position:fixed;inset:0;width:100%;height:100%;display:block}
 #result{position:fixed;left:0;bottom:0;margin:0;color:#f55;font:12px monospace;z-index:9999}
-#bx-game-bar{left:0}#bx-game-bar[data-position=bottom-right]{left:auto;right:0}
-#bx-game-bar::after{content:'';position:absolute;left:0;bottom:24px;width:14px;height:42px;border-radius:0 6px 6px 0;background:rgba(26,27,30,.75)}
-#bx-game-bar[data-position=bottom-right]::after{left:auto;right:0;border-radius:6px 0 0 6px}
-.bxp-tab{width:24px;height:24px;padding:10px;box-sizing:content-box;background:#131313;border-left:4px solid #1e1e1e;position:relative}
-.bxp-tab::after{content:'';position:absolute;inset:14px;border:2px solid #9a9a9a;border-radius:3px}
-.bxp-tab.bxp-active{background:#222;border-color:#008746}
-.bx-settings-tab-contents{overflow-y:auto}
 '''
 
 
 def write_page(lang='pt-BR'):
     """Writes output/playwright/ui-preview.html with the UI in the given language."""
-    stats = ('<div class="bx-stats-bar bx-gone" data-position="top-right" data-stats="[time][fps][ping][dt][btr][pl]">'
-             + ''.join(f'<div class="bx-stat-{k}"><label>{k.upper()}</label><span>{v}</span></div>'
-                       for k, v in [('time', '00:12:41'), ('fps', '60'), ('ping', '24ms'), ('dt', '4.1ms'), ('btr', '16.2 Mbps'), ('pl', '0 (0.00%)')]) + '</div>')
     html = ('<!doctype html><html lang="' + lang + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<title>UI preview</title><style>' + better_xcloud_css() + '</style><style>' + CSS + '</style></head><body>'
-            '<canvas id="game"></canvas><div id="bx-game-bar" data-position="bottom-left"></div>' + stats +
-            '<div class="bx-navigation-dialog-overlay" id="overlay" data-is-playing="true"></div><div class="bx-navigation-dialog" id="nav"></div>'
-            '<pre id="result"></pre><script src="../restoration.bundle.js"></script><script>'
-            + BASE + webgl2_player() + PRELUDE
-            + ''.join((ROOT / 'src' / n).read_text() for n in ('image-filter.js', 'panel.js', 'hud.js'))
-            + PREVIEW + '</script></body></html>')
+            '<title>UI preview</title><style>' + CSS + '</style></head><body>'
+            '<canvas id="game"></canvas><pre id="result"></pre>'
+            '<script>' + PRELUDE + '</script><script src="../../xcloud-enhanced.user.js"></script>'
+            '<script>' + PREVIEW + '</script></body></html>')
     PAGE.parent.mkdir(parents=True, exist_ok=True)
     PAGE.write_text(html)
 
@@ -222,11 +148,11 @@ def shots():
         ('phone-panel-desempenho-2', PHONE, 'scene=normal&device=phone&hud=compact&open=desempenho', [at('[data-bxif-out=latency]'), wait(2600)]),
         ('phone-panel-ferramentas', PHONE, 'scene=normal&device=phone&hud=compact&open=ferramentas', [at('[data-sec=ferramentas]'), wait(2600)]),
         ('phone-panel-closed', PHONE, 'scene=normal&device=phone&hud=compact&open=', [at('[data-sec=fluidez]', 120), wait(2600)]),
-        ('phone-hud-compact', PHONE, 'scene=normal&device=phone&hud=compact&dialog=0', [js('preview.statsBar("top-right")'), wait(3200)]),
-        ('phone-hud-compact-card', PHONE, 'scene=normal&device=phone&hud=compact&dialog=0&ratio=fill&pos=bottom-left', [wait(3200)]),
+        ('phone-hud-compact', PHONE, 'scene=normal&device=phone&hud=compact&dialog=0', [wait(3200)]),
+        ('phone-hud-compact-card', PHONE, 'scene=normal&device=phone&hud=compact&dialog=0&pos=bottom-left', [wait(3200)]),
         ('phone-hud-full', PHONE, 'scene=normal&device=phone&hud=full&dialog=0', [wait(3200)]),
         ('phone-hud-full-warnings', PHONE, 'scene=warnings&device=phone&hud=full&dialog=0&pos=top-right', [wait(3200)]),
-        ('phone-hud-compact-warnings', PHONE, 'scene=warnings&device=phone&hud=compact&dialog=0&ratio=fill', [wait(3200)]),
+        ('phone-hud-compact-warnings', PHONE, 'scene=warnings&device=phone&hud=compact&dialog=0', [wait(3200)]),
         ('phone-hud-with-menu', PHONE, 'scene=normal&device=phone&hud=compact', [at('[data-sec=nitidez]'), wait(3200)]),
         ('phone-warnings', PHONE, 'scene=warnings&device=phone&hud=compact', [at('.bxif-panel'), wait(3200)]),
         ('phone-nostream', PHONE, 'scene=nostream&device=phone&hud=compact', [at('.bxif-panel'), wait(2600)]),
@@ -235,7 +161,7 @@ def shots():
         ('tv-panel', TV, 'scene=normal&device=tv&hud=full', [at('.bxif-panel'), wait(2600)]),
         ('tv-panel-2', TV, 'scene=normal&device=tv&hud=full&open=nitidez,desempenho', [at('[data-sec=nitidez]'), wait(2600)]),
         ('tv-focus', TV, 'scene=normal&device=tv&hud=full', [js('preview.gamepadFocus("input[data-bxif-key=fluidity]")'), at('[data-sec=fluidez]', 40), wait(2600)]),
-        ('tv-hud-full', TV, 'scene=normal&device=tv&hud=full&dialog=0&pos=top-right', [js('preview.statsBar("top-right")'), wait(3200)]),
+        ('tv-hud-full', TV, 'scene=normal&device=tv&hud=full&dialog=0&pos=top-right', [wait(3200)]),
         ('tv-hud-compact', TV, 'scene=normal&device=tv&hud=compact&dialog=0&pos=bottom-left', [wait(3200)]),
         ('tv150-panel', TV150, 'scene=normal&device=tv&hud=full', [at('.bxif-panel'), wait(2600)]),
         ('tv150-hud-full', TV150, 'scene=warnings&device=tv&hud=full&dialog=0', [wait(3200)]),

@@ -94,3 +94,6 @@ test('a renderer switch drops the temporal history of the engine that takes over
  now=100;player.$video.currentTime=0;player.updateFrame();assert.equal(player.bxRender,gpu);assert.equal(resets.gpu,1,'WebGPU takes over without the history of its last turn');
  gpu.supports=()=>false;now=120;player.$video.currentTime=.02;player.updateFrame();assert.equal(player.bxRender,gl);assert.equal(resets.gl,1);
 });
+test('no Better xCloud preferences in the API or the support summary',()=>{const {context}=load(null);context.screen={width:1080,height:2400};const a=context.window.BxImageFilter;
+ assert.equal(a.nativePref,undefined);assert.equal(a.mountControls,undefined);assert.equal(JSON.parse(a.configText()).betterXcloud,undefined);});
+test('saved Nativo loads as CAS',()=>{assert.equal(load('{"sharpening":"native"}').context.window.BxImageFilter.settings.sharpening,'cas');});

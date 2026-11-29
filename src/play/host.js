@@ -294,7 +294,7 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   clearTimeout(backdropTimer);outside = null;
   if (open || !fromOutside) backdrop.hidden = !open;
   else backdropTimer = setTimeout(() => { if (dialog.hidden) backdrop.hidden = true; }, 350);
-  if (open) { showDiagnosis(); api.mountControls(body); dialog.querySelector('button')?.focus(); }
+  if (open) { showDiagnosis(); api.panel?.mount(body); dialog.querySelector('button')?.focus(); }
   else { (player?.$video || launcher).focus?.({preventScroll: true}); wake(); }
  }
  // Marks whether a stream is treated: widget state and spot, idle timer and diagnosis follow it.

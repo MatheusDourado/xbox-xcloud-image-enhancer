@@ -53,7 +53,7 @@ test('explicit output below source resolution is retained before adaptation',()=
 
 test('v9 sharpening defaults to luma-only USM and keeps every method selectable',()=>{
  const a=api();assert.equal(a.defaults.sharpening,'usm');assert.equal(a.defaults.lumaSharpen,true);assert.equal(a.defaults.sharpness,2);assert.equal(a.defaults.cleanup,0);assert.equal(a.defaults.detail,0);assert.equal(a.defaults.deband,.6);assert.equal(a.presets.v9.values.sharpness,3);assert.equal(a.defaults.spatialMode,'selective');
- for(const m of ['usm','cas','rcas','native'])assert.equal(a.normalize({sharpening:m}).sharpening,m);
+ for(const m of ['usm','cas','rcas'])assert.equal(a.normalize({sharpening:m}).sharpening,m);
  assert.equal(a.normalize({sharpening:'bad',spatialMode:'bad'}).sharpening,'usm');
  assert.equal(a.normalize({sharpening:'rcas',spatialMode:'legacy'}).spatialMode,'legacy');
  assert.equal(a.normalize({noiseFloor:99}).noiseFloor,8);assert.equal(a.normalize({lumaSharpen:false}).lumaSharpen,false);
@@ -619,3 +619,6 @@ test('WebGPU in-flight frames stop counting after 250 ms without a queue answer'
  const busy=()=>G.prototype.busy.call(fake),track=()=>G.prototype.track.call(fake);
  track();clock.t=10;track();assert.equal(busy(),true);clock.t=240;assert.equal(busy(),true);clock.t=261;assert.equal(busy(),false,'stuck waits expire');
  fake.flights=[];assert.equal(busy(),false);});
+// Decoupling: 'native' followed the Better xCloud menu; on play.xbox.com it resolved to the default 'cas'.
+test('Nativo sharpening migrates to CAS',()=>{const a=api();
+ assert.equal(a.normalize({sharpening:'native'}).sharpening,'cas');assert.equal(a.normalize({sharpening:'usm'}).sharpening,'usm');});

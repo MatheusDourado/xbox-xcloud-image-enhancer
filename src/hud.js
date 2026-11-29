@@ -194,12 +194,10 @@
   safe = {left: parseFloat(cs.paddingLeft) || 0, right: parseFloat(cs.paddingRight) || 0};
   p.remove();
  }
- // Compact on the phone moves into the black bar beside a letterboxed video (16:9 or the chosen ratio).
+ // Compact on the phone moves into the black bar beside a letterboxed 16:9 video.
  function lateral() {
   if (settings.hud === 'off' || s !== 1) return null;
-  const pref = api.nativePref('video.ratio');
-  if (pref === 'fill') return null;
-  const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(pref || ''), ratio = m ? m[1] / m[2] : 16 / 9;
+  const ratio = 16 / 9;
   if (!safe) readSafe();
   const bar = (window.innerWidth - window.innerHeight * ratio) / 2, inset = String(settings.hudPosition).endsWith('left') ? safe.left : safe.right, usable = bar - inset;
   if (!(usable >= 60)) return null;

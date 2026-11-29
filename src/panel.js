@@ -1,6 +1,6 @@
-// "Tratamento de imagem" panel inside Better xCloud's video settings, and api.ui (helpers shared with
-// the in-game HUD, hud.js). Both read and change state only through window.BxImageFilter
-// (docs/api-imagefilter.md) and window.BxAndroid. Controls follow Better xCloud's navigation rules:
+// "Tratamento de imagem" panel (in the play.xbox.com host's dialog, src/play/host.js), and api.ui (helpers shared
+// with the in-game HUD, hud.js). Both read and change state only through window.BxImageFilter
+// (docs/api-imagefilter.md) and window.BxAndroid. Controls keep the gamepad navigation rules inherited from Better xCloud's menu:
 // every setting is an <input type=range> with integer steps (D-pad Left/Right change it, A cycles it),
 // every action a <button>; nothing uses <select>, <svg> or the bx-focusable class.
 (() => {
@@ -469,9 +469,6 @@
 .bxif-about{display:flex;flex-direction:column;gap:8px;padding:2px 2px 6px}
 .bxif-about p{margin:0;font-size:var(--bxif-fs-12);line-height:1.4;color:var(--bxif-t2)}
 .bxif-foot-line{padding:0 2px;font-size:var(--bxif-fs-11);color:var(--bxif-t3)}
-.bx-settings-row.bxif-native-muted>:not(.bx-settings-label){opacity:.45}
-.bx-settings-row.bxif-native-muted .bx-settings-label{color:#9ea4ae}
-.bx-settings-row.bxif-native-muted .bx-settings-label::after{content:attr(data-bxif-note);display:block;margin-top:2px;font-size:12px;font-weight:400;color:#b4b9c2}
 @media (prefers-reduced-motion:reduce){.bxif-panel *{transition:none!important;animation:none!important}}
 `;
 
@@ -760,7 +757,7 @@
  const FLU = {off: 'Desligada', balanced: 'Equilibrada', max: 'Máxima', auto: 'Auto'};
  const CORNER = {'top-left': 'Superior esquerdo', 'top-right': 'Superior direito', 'bottom-left': 'Inferior esquerdo', 'bottom-right': 'Inferior direito'};
  const SMOOTH_STATE = {waiting: 'aguardando vídeo', unsupported: 'não suportado', requested: 'aceito', partial: 'parcial', error: 'falhou'};
- const WARN_HINT = {bitrate: 'Better xCloud › Stream: Bitrate máximo → Ilimitado.', resolution: 'Better xCloud › Stream: escolha 1080p.', loss: 'Prefira Wi-Fi 5 GHz ou cabo.',
+ const WARN_HINT = {loss: 'Prefira Wi-Fi 5 GHz ou cabo.',
   'neural-cut': 'Para voltar: Restaurar tratamento, ou Aliviar GPU = Nunca (a GPU pode não acompanhar).',
   'aa-cut': 'O corte vale até mudar a imagem: Religar mede de novo (a GPU pode não acompanhar), ou Aliviar GPU = Nunca.',
   'temporal-cut': 'O corte vale até mudar a imagem: Religar mede de novo (a GPU pode não acompanhar), ou Aliviar GPU = Nunca. Sem ela, o antialiasing roda no passe espacial.', 'neural-float': 'A rede precisa de EXT_color_buffer_float; deixe Reconstrução neural em 0 neste aparelho.'};
@@ -841,9 +838,8 @@
   els.presetLab = labelCell(t('Perfil'));
   const presetRow = h('div', {class: 'bxif-row bxif-stack bxif-has-val', 'data-bxif-row': 'preset'}, els.presetLab.el, h('div', {class: 'bxif-ctl'}, els.chipBox, els.presetDesc), els.presetPick);
   els.sharp = slider({key: 'sharpness', label: t('Nitidez'), max: 20, step: 1, scale: 2, notch: 3, fmt: s => s === 0 ? t('Desl.') : fmt(s, 1)});
-  els.method = choice({key: 'sharpening', label: t('Método'), opts: [['usm', 'USM'], ['cas', 'CAS'], ['rcas', 'RCAS'], ['native', t('Nativo')]], hint: v => (({
-   usm: t('Recomendado: contorno limpo.'), cas: 'AMD FidelityFX CAS.', rcas: 'AMD FidelityFX RCAS.', native: ['cas', 'usm'].includes(api.nativePref('video.processing')) ? t('Segue o Processamento do menu do Better xCloud (CAS/USM).')
-    : t('Sem menu do Better xCloud neste site: aplica o processamento salvo ({0}; CAS por padrão).', settings.processing === 'usm' ? 'USM' : 'CAS')})[v] || '') + ' ' + t('Vale também para a referência Só nitidez.')});
+  els.method = choice({key: 'sharpening', label: t('Método'), opts: [['usm', 'USM'], ['cas', 'CAS'], ['rcas', 'RCAS']], hint: v => (({
+   usm: t('Recomendado: contorno limpo.'), cas: 'AMD FidelityFX CAS.', rcas: 'AMD FidelityFX RCAS.'})[v] || '') + ' ' + t('Vale também para a referência Só nitidez.')});
   // Spec 3 item 5: SGSR 1 replaces EASU + sharpening with one pass when the output is larger than the stream.
   els.scaler = choice({key: 'scaler', label: t('Escalador/nitidez'), opts: [['easu', t('EASU + nitidez')], ['sgsr', t('SGSR (menos GPU)')]], hint: v => t(({
    easu: 'Atual: FSR 1 EASU amplia e o Método aplica a nitidez.', sgsr: 'Snapdragon GSR 1 amplia e dá nitidez numa passada só: menos GPU, um pouco menos de detalhe. Substitui o Método só quando a saída é maior que o stream; em saída nativa fica a nitidez atual.'})[v] || '')});
@@ -1057,15 +1053,6 @@
  const ACTIONABLE = new Set(['output', 'renderer']);
  // Sort rank for warnings: errors, then actionable ones, then warn, then info.
  const warnRank = w => w.level === 'error' ? 4 : ACTIONABLE.has(w.key) ? 3 : w.level === 'warn' ? 2 : 1;
- // Moves focus to Better xCloud's renderer setting (video.player.type) next to the panel.
- function focusRenderer() {
-  const row = root?.parentElement && [...root.parentElement.children].find(e => e.prefKey === 'video.player.type');
-  if (!row) return;
-  // Controller-friendly selects (Android app) hide the native <select>; Better xCloud points nearby.focus at its '>' button.
-  const wrap = row.querySelector('.bx-select'), visible = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (r.x >= 0 || r.y >= 0); };
-  const t = wrap?.nearby?.focus instanceof HTMLElement ? wrap.nearby.focus : [...row.querySelectorAll('*')].find(e => e.tabIndex >= 0 && !e.disabled && visible(e));
-  t?.focus();
- }
  // Renders the warnings block (top 3 unless expanded) with fix buttons; force rebuilds even while focused.
  function updateWarnings(force) {
   const list = (status.warnings || []).slice().sort((a, b) => warnRank(b) - warnRank(a));
@@ -1081,7 +1068,6 @@
    const tx = h('div', {class: 'bxif-warn-tx'}, text, WARN_HINT[w.key] ? h('span', {class: 'bxif-warn-hint', text: t(WARN_HINT[w.key])}) : null);
    let action = null;
    if (w.key === 'output') action = button(t('Usar Auto'), 'sm', e => { commit('output', 'auto', e); syncAll(); });
-   if (w.key === 'renderer') action = button(t('Ir para Renderizador'), 'sm', focusRenderer);
    // Audit C02: an explicit way back from the automatic reduction, without changing the settings.
    if (w.key === 'aa-cut' || w.key === 'temporal-cut' || w.key === 'neural-cut') action = button(t('Religar'), 'sm', () => { api.restoreBudget?.(); updateWarnings(true); });
    els.warns.append(h('div', {class: 'bxif-warn', 'data-level': w.level}, h('i', {class: 'bxif-badge', 'data-c': w.level === 'info' ? 'i' : '!', 'aria-hidden': 'true'}), tx, action));
@@ -1344,14 +1330,7 @@
   else whenUnfocused(b, () => { b.tabIndex = -1; setA(b, 'data-off', true); });
  }
 
- /* ------------------------------ native row, sticky, canvas, tier ------------------------------ */
- function muteNative() {
-  try {
-   const row = root?.parentElement && [...root.parentElement.children].find(e => e.prefKey === 'video.processing.sharpness');
-   row?.classList.toggle('bxif-native-muted', api.nativePref('video.player.type') === 'webgl2');
-   row?.setAttribute('data-bxif-note', t('Substituída pela Nitidez do Tratamento de imagem'));
-  } catch {}
- }
+ /* ------------------------------ sticky, canvas, tier ------------------------------ */
  // Sets --bxif-sticky to the height of Better xCloud's sticky game selector (+ tips) so focus scrolls clear it.
  function readSticky() {
   try {
@@ -1401,7 +1380,7 @@
   const s = lastSnap = snapshot();
   s.dropRate = drops.push(s.fl ? s.fl.dropped : null);
   if (tickN % 4 === 0 && sigOf() !== lastSig) syncAll(true);
-  ensureRefreshRow(); muteNative();
+  ensureRefreshRow();
   updateHeader(); updateWarnings(); updateLive(s); updateSummaries(s);
   if (tickN % 4 === 1 || verdict.dirty) { updateVerdict(s, verdict.dirty || verdict.shown === null); verdict.dirty = false; }
   for (const sec of sections) if (sec.open && sec.update) sec.update(s);
@@ -1454,7 +1433,7 @@
   window.addEventListener('pagehide', () => { stop(); io?.disconnect(); io = null; });
   window.addEventListener('pageshow', e => { if (e.persisted && root?.isConnected) observe(); });
  }
- // Called by Better xCloud each time it renders the Display tab (also after it rebuilds the menu).
+ // Puts the panel in parent (the host's dialog); after an h2 or the renderer row when parent has one.
  function mount(parent) {
   ensureStyle('panel', CSS);
   if (!root) { root = build(); syncAll(); }
@@ -1466,7 +1445,6 @@
   watchInput(); watchTier();
   stop(); syncAll();
   observe();
-  requestAnimationFrame(muteNative);
  }
  // timers(): timers this panel holds right now (the harness checks it drops to 0 after removal).
  api.panel = {mount, timers: () => (timer ? 1 : 0) + pending.size + flashes.size + (resetTimer ? 1 : 0)};

@@ -13,7 +13,9 @@
     if(['auto','native','1440','2160'].includes(value.output)||/^\d{3,4}$/.test(value.output)&&value.output>=360&&value.output<=2160)result.output=String(value.output);
     if([0,3,6,10].includes(value.gpuBudget))result.gpuBudget=value.gpuBudget;
     if(['original','cas','filtered'].includes(value.mode))result.mode=value.mode;
-    if(['usm','cas','rcas','native'].includes(value.sharpening))result.sharpening=value.sharpening;
+    if(['usm','cas','rcas'].includes(value.sharpening))result.sharpening=value.sharpening;
+    // 'native' followed Better xCloud's menu; without the menu it applied the saved processing (CAS by default).
+    else if(value.sharpening==='native')result.sharpening=value.processing==='usm'?'usm':'cas';
     if(['easu','sgsr'].includes(value.scaler))result.scaler=value.scaler;
     if(['auto','webgl2','webgpu'].includes(value.renderer))result.renderer=value.renderer;
     // play.xbox.com only (src/play/prelude.js): the resolution asked of the server and the decode-time cap. Read
@@ -510,10 +512,10 @@
       if(s.upscale&&outW>w&&outH>h)plan.scaler=s.scaler==='sgsr'?'sgsr':'easu';
     }
     // One last pass to the output: SGSR (scaling and sharpening, with the finishing of the sharpening
-    // pass), or one sharpening stage. 'native' follows the Better xCloud menu (CAS/USM). The
-    // reference applies the same method and strength with the unmodified upstream shader.
+    // pass), or one sharpening stage. The CAS reference applies the same method and strength without the
+    // treatment's limiter (src/shaders/cas.glsl).
     if(plan.scaler==='sgsr')plan.final={name:'sgsr',key:'source',uniforms:{...sgsrParams(s.sharpness),brightness:1,contrast:s.contrast,saturation:s.saturation,shadows:s.shadows,deband:s.deband*budget.debandScale,diagnostic}};
-    else{const method=s.sharpening==='native'?s.processing:s.sharpening;
+    else{const method=s.sharpening;
       const name=s.mode!=='original'&&method==='rcas'?'rcas':filtered?'casFiltered':'cas';
       plan.final={name,key:'data',filterId:method==='usm'?1:2,uniforms:{iResolution:[outW,outH],qualityMode:filtered&&quality,rcasStrength:s.sharpness/10,haloMargin:(2+s.sharpness)/255,noiseFloor:s.noiseFloor/255,lumaSharpen:s.lumaSharpen,sharpenFactor:s.mode==='original'?0:s.mode==='cas'?s.sharpness/1.2:s.sharpness/(quality?1:1.2),brightness:1,contrast:filtered?s.contrast:1,saturation:filtered?s.saturation:1,shadows:filtered?s.shadows:0,deband:filtered?s.deband*budget.debandScale:0,diagnostic}};}
     plan.gl=plan.neural>0;

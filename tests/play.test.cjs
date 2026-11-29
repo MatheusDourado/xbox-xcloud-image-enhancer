@@ -204,7 +204,7 @@ function host({store={},vw=800,vh=400}={}){
  vm.createContext(context);
  const g=vm.runInContext('globalThis',context);
  Object.assign(g,{innerWidth:vw,innerHeight:vh,addEventListener:(t,fn,o)=>win.listeners.push({type:t,fn,capture:o===true||!!o?.capture})});
- g.window=g;g.top=g;g.BxImageFilter={status:{},mountControls:el=>mounted.push(el)};
+ g.window=g;g.top=g;g.BxImageFilter={status:{},panel:{mount:el=>mounted.push(el)}};
  vm.runInContext(fs.readFileSync('src/play/host.js','utf8'),context);
  const body=doc.body,find=cls=>body.children.find(n=>n.className===cls);
  const launcher=find('bxif-play-launch'),dialog=find('bxif-play-dialog'),backdrop=find('bxif-play-backdrop');
