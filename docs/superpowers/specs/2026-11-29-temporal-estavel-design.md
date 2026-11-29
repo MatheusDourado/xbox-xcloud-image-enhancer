@@ -108,3 +108,10 @@ Design:
   - pesos e limiares iguais aos do passe separado.
 - **WebGPU.** Com fusão, o spatial roda o pipeline de fragmento com layout `multi` (histórico em `t1`) e não o de compute.
 - **Aceite.** A fixture do `quality-harness` passa pelo caminho fundido (ela tem Detalhe 0,2). A bancada real fica dentro de 5% dos números do passe separado. No Poco, Δ ≤ 1 ms.
+
+## Resultado (2026-11-29)
+
+- **Bancada real (fundida):** cintilação com a câmera parada 1,539 → 1,130 (Original 1,264); detalhe estável 1,590 → 1,583; detalhe no giro 1,125 → 1,101; halo 0,494 → 0,479.
+- **Fixture:** alto contraste ≥27% até 2 px/quadro e ≥ −2% em todas as velocidades; baixo contraste ≥39% até 2 px/quadro e ≥ −7%; corte 1,014× o espacial; fade de 1,1 nível.
+- **Custo no Poco:** +2,0 ms no WebGL2 (r7) e +3,2 ms no WebGPU (r8). Meta de ≤1 ms **não atingida**. O que sobra é o `copy` do histórico para o slot da Fluidez mais o alvo em 16F (ver `docs/medicoes/poco-baseline-2026-11-29/CONCLUSOES.md`).
+- **Série de 20 min:** GPU estável e sem problema térmico. Travadas não concluídas por causa da rede.

@@ -29,6 +29,11 @@ GPU real é a ocupação da GPU pelo app no Perfetto (`gpu_work_period`), com m�
 | r2 (4×120 s) | Tratada, temporal 0 | temporal 1 (atual, busca de movimento) | ~25,6% | ~44,3% | **+6,2 ms** |
 | r3 (4×120 s) | temporal 0 | temporal 1, protótipo de vetor zero, 19 leituras (`proto-temporal-zero.glsl`, motion trivial) | ~25,8% | ~37,8% | +4,0 ms |
 | r4 (4×120 s) | temporal 0 | temporal 1, protótipo de vetor zero, 4+5 leituras (`proto-temporal-tent.glsl`, motion trivial) | ~25,8% | ~34,4% | +2,9 ms |
+| r5 (4×120 s) | temporal 0 | Estabilidade de vetor zero, build `e1da07a1` (passe separado) | ~25,0% | ~33,7% | +2,9 ms |
+| r6 (parcial) | temporal 0 | sonda: passe temporal que só copia | — | — | ~+2 ms (piso do passe); tela preta aos ~230 s, página recarregou; janela flutuante do Orca aberta (base ~41%) |
+| r7 (4×120 s) | temporal 0 | Estabilidade **fundida** no spatial, build `f779bb79` (WebGL2) | ~24,9% | ~30,9% | **+2,0 ms** |
+| r8 (4×120 s) | WebGPU, temporal 0 | WebGPU, Estabilidade fundida | ~30,8% | ~40,5% | +3,2 ms (o WebGPU perde o caminho compute com a fusão) |
+| r9 (1×1200 s) | — | série longa: Estabilidade fundida (WebGL2), config do usuário, build `990a61bb` | — | ~31% estável (30,2–31,9% por minuto) | sem A/B; sem tela preta; pele 46–48 °C, GPU0 ~54 °C, status térmico 0 |
 
 **r1 por segmento da medição do app (Tratada):**
 - Tela p50/p95/p99: 33,3 / 36,3 / 49,7 ms.
@@ -50,5 +55,9 @@ As travadas por minuto da Tratada WebGL2 ficaram iguais às do Original WebGL2. 
 **Grade de blocos.** `scripts/grid.py`, nas áreas lisas: a fronteira 3|4 (grade 4×4 do H.264 Main) tem degrau 15–48% acima da mediana. Em valor absoluto, porém, é só 0,1–0,3 nível de código, abaixo do visível neste bitrate.
 
 **Cintilação e detalhe.** Saem de `tools/eval/real_seq.py`; a tabela está na spec `docs/superpowers/specs/2026-11-29-temporal-estavel-design.md`.
+
+**Detalhes que pesam no custo:**
+- **Passe `copy`:** com Estabilidade e Fluidez (r7 e r8), a sequência ganha `copy`. O histórico não pode virar slot do pacer e é copiado em 1080p 16F a cada quadro; o temporal antigo fazia o mesmo.
+- **Travadas da tela (medição do app):** r7 teve 81 por 240 s sem Estabilidade e 99 com ela. Display p95 de 36,1 contra 37,0 ms. Na r9: display p95 46,8 ms com 870 travadas em 20 min, mas também 383 travadas de chegada e 13 congelamentos do stream (rede pior que na r7, que teve ~6 travadas de chegada por minuto). As travadas da tela seguem a rede; sem A/B, o efeito da Estabilidade sobre as travadas não fica provado nem descartado.
 
 Dados brutos fora do git: `r*-rec.json`, `r*-measurement.json`, `r*-thermal.log`, `traces/`, `screens/`.
