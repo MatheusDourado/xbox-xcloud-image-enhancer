@@ -4,7 +4,7 @@ Tratamento de imagem na GPU e stream em 1080p para o Xbox Cloud Gaming. Funciona
 
 Projeto **não oficial**, sem vínculo com a Microsoft nem com o Better xCloud.
 
-**Versão atual: v10.2.5.** Veja [notas da v10.2.5](docs/release-v10.2.5.md) e baixe em [Releases](https://github.com/MatheusDourado/xbox-xcloud-image-enhancer/releases/latest).
+**Versão atual: v10.2.6.** Veja [notas da v10.2.6](docs/release-v10.2.6.md) e baixe em [Releases](https://github.com/MatheusDourado/xbox-xcloud-image-enhancer/releases/latest).
 
 ## O que faz
 
@@ -25,7 +25,7 @@ Projeto **não oficial**, sem vínculo com a Microsoft nem com o Better xCloud.
 
 ### Android
 
-1. Baixe `xcloud-imagefilter-10.2.5.apk` em [Releases](https://github.com/MatheusDourado/xbox-xcloud-image-enhancer/releases/latest) e instale. O APK não vem da Play Store, então o Android vai pedir para permitir a instalação.
+1. Baixe `xcloud-imagefilter-10.2.6.apk` em [Releases](https://github.com/MatheusDourado/xbox-xcloud-image-enhancer/releases/latest) e instale. O APK não vem da Play Store, então o Android vai pedir para permitir a instalação.
 2. Abra **xCloud Enhanced** (ícone de nuvem com controle). É um app WebView que abre o xCloud com os dois scripts já carregados.
 
 Detalhes em [android/README.md](android/README.md).
@@ -117,7 +117,8 @@ Prioridades em [docs/historico/proxima-build.md](docs/historico/proxima-build.md
 
 | Versão | Destaques |
 | --- | --- |
-| [v10.2.5](docs/release-v10.2.5.md) | Fila de GPU limitada a 2 quadros (frame time estável sob carga); temporal e AA separado no WebGPU |
+| [v10.2.6](docs/release-v10.2.6.md) | Estabilidade de vetor zero: menos tremido de textura com a câmera parada e temporal de 6,2 para 2,0 ms de GPU no Poco F7 |
+| [v10.2.5](docs/historico/release-v10.2.5.md) | Fila de GPU limitada a 2 quadros (frame time estável sob carga); temporal e AA separado no WebGPU |
 | [v10.2.4](docs/historico/release-v10.2.4.md) | Fluidez Auto com detecção de lacunas e medição de quadros enviados ao canvas |
 | [v10.2.3](docs/historico/release-v10.2.3.md) | Fluidez Auto: Equilibrada que passa sozinha para a Máxima quando o ritmo do servidor oscila |
 | [v10.2.2](docs/historico/release-v10.2.2.md) | Botão Xbox volta a abrir o guia (sair do jogo) no app com play.xbox.com; cores da barra de atraso no painel |
