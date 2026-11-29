@@ -564,8 +564,7 @@
         // be finished, blocking, inside the second frame).
         if(this.spatialCode){const d=defaults;this.spatialVariant({cleanup:d.cleanup,deband:d.deband,chroma:d.chroma,detail:d.detail,antialias:d.antialias,debandTaps:4,quantize:true,selective:d.spatialMode==='selective'},true);
           if(options.settings){const plan=framePlan(normalize(options.settings),this.budget,1920,1080,1920,1080,this.floatTargets);if(plan.spatial)this.spatialVariant(plan.spatial,true);}}
-        // Two upload textures (audit 10.2.4 E4): with temporal they alternate, so the previous raw frame is the other one.
-        this.inputs=[gl.createTexture(),gl.createTexture()];for(const t of this.inputs)this.configure(t);this.inputIndex=0;this.input=this.inputs[0];
+        this.input=gl.createTexture();this.configure(this.input);
       }catch(e){this.destroy();throw e;}finally{gl.bindVertexArray(null);}
       // Time spent compiling in the constructor (programs and pre-warmed variants): reported in the measurement metadata.
       this.warmMs=clock()-t0;
@@ -711,7 +710,6 @@
       if(this.ext&&this.queries.length<4){q=gl.createQuery();gl.beginQuery(this.ext.TIME_ELAPSED_EXT,q);}
       try{
         const plan=framePlan(s,this.budget,w,h,outW,outH,this.floatTargets,diagnostic);this.effective=planEffective(plan,s,this.budget);
-        if(plan.temporal>0)this.inputIndex^=1;this.input=this.inputs[this.inputIndex];
         gl.activeTexture(gl.TEXTURE0);this.configure(this.input);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
         gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
         let source=this.input;
@@ -728,23 +726,10 @@
           }
           const temporalEnabled=plan.temporal>0;
           if(temporalEnabled){
-            const qw=Math.max(1,Math.ceil(w/4)),qh=Math.max(1,Math.ceil(h/4));
-            const index=(this.historyIndex||0)^1;
-            const low=this.target('low'+index,qw,qh),prevLow=this.target('low'+(index^1),qw,qh),history=this.target('history'+(index^1),w,h,true);
-            // Audit C07: the quarter-size luma of the motion search averages the whole 4x4 area (4 bilinear taps),
-            // so fine periodic detail does not alias into a false pattern before the coarse search.
-            this.draw('downsample',low,qw,qh,{source:this.input});
-            // Audit C06: the fine search compares the raw frame with the previous raw frame (same signal as the
-            // coarse search), not with the processed history; the history is only blended. The previous raw frame is
-            // the other upload texture (audit 10.2.4 E4: no copy).
-            const prevRaw=this.inputs[this.inputIndex^1];
+            // Zero-vector Estabilidade (2026-11-29): blends with the history at the same pixel, no motion search.
+            const index=(this.historyIndex||0)^1,history=this.target('history'+(index^1),w,h,true),temporal=this.target('history'+index,w,h,true);
             const valid=historyValid(this.previous,time,w,h);
-            const cut=this.target('cut',1,1);this.draw('cut',cut,1,1,{source:low.texture,previous:prevLow.texture});
-            const motion=this.target('motion',Math.max(1,Math.ceil(w/16)),Math.max(1,Math.ceil(h/16)));
-            gl.bindTexture(gl.TEXTURE_2D,motion.texture);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
-            this.draw('motion',motion,motion.w,motion.h,{source:low.texture,previous:prevLow.texture,cut:cut.texture,fullSource:this.input,fullPrevious:prevRaw},{validHistory:valid});
-            const temporal=this.target('history'+index,w,h,true);
-            this.draw('temporal',temporal,w,h,{source,history:history.texture,motion:motion.texture},{temporal:valid?plan.temporal:0});source=temporal.texture;
+            this.draw('temporal',temporal,w,h,{source,history:history.texture},{temporal:valid?plan.temporal:0});source=temporal.texture;
             this.historyIndex=index; // Ping-pong retains both histories without two extra copies.
           }
           this.previous=temporalEnabled?{time,w,h}:null;
@@ -807,7 +792,7 @@
       for(const item of this.queries)this.dropQuery(item);for(const t of Object.values(this.targets))if(t.pendingQuery)this.dropQuery(t.pendingQuery);
       if(this.fence){gl.deleteSync(this.fence.sync);this.fence=null;}for(const f of this.flights||[])gl.deleteSync(f.sync);this.flights=[];
       for(const job of this.spatialJobs?.values()||[]){gl.deleteProgram(job.program);for(const s of job.objects)gl.deleteShader(s);}this.spatialJobs?.clear();this.spatialUsed?.clear();
-      for(const t of this.inputs||[])gl.deleteTexture(t);gl.deleteBuffer(this.buffer);gl.deleteVertexArray(this.vao);this.targets={};this.programs={};this.queries=[];
+      if(this.input)gl.deleteTexture(this.input);gl.deleteBuffer(this.buffer);gl.deleteVertexArray(this.vao);this.targets={};this.programs={};this.queries=[];
     }
   }
   globalThis.BxRestoration={MAX_IN_FLIGHT,FLIGHT_TIMEOUT_MS,readStats,createAutoFluidity,autoRenderer,AUTO_WEBGPU,framePlan,planEffective,rendererSupports,segmentConfig,sgsrParams,sgsrSource,spatialPrecision,spatialProfile,spatialKey,spatialSource,liveCadence,cadenceMargin,streamSummary,qpFromBitsPerPixel,compressionLevel,compressionScales,presets,presetOf,createPacer,createRtpClock,frameStats,serverCadenceStats,applySmoothing,h264Profile,decoderSummary,createDiagnostics,captureVideoStats,downloadReport,Engine,defaults,normalize,historyValid,createBudget,outputSize,resolveOutput};

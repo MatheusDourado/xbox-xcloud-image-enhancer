@@ -455,7 +455,7 @@ function renderGl(precision=23){const calls={programs:0,draws:0};return new Prox
  if(k==='getExtension')return ()=>null;if(k==='createProgram')return ()=>{calls.programs++;return {};};if(k==='fenceSync')return undefined;
  if(k==='isContextLost')return ()=>false;if(k==='checkFramebufferStatus')return ()=>'FRAMEBUFFER_COMPLETE';if(k==='createTexture')return ()=>({});if(k==='drawArrays')return ()=>{calls.draws++;};
  if(typeof k==='string'&&/^[A-Z][A-Z0-9_]+$/.test(k))return k;return ()=>true;}});}
-const shaderSet=Object.fromEntries(['spatial','copy','casFiltered','cas','rcas','sgsr','easu','antialias','nnFeatures','nnApply','temporal','motion','cut'].map(n=>[n,'#version 300 es\nvoid main(){}']));
+const shaderSet=Object.fromEntries(['spatial','copy','casFiltered','cas','rcas','sgsr','easu','antialias','nnFeatures','nnApply','temporal'].map(n=>[n,'#version 300 es\nvoid main(){}']));
 test('engine records the passes of each frame, the variant compilation, allocations and reductions only while measuring',()=>{
  const a=api(),gl=renderGl(),d=a.createDiagnostics(),e=new a.Engine(gl,shaderSet,{diagnostics:d}),video={videoWidth:64,videoHeight:36},base=a.normalize({});
  assert.ok(e.render(video,64,36,base,0));assert.equal(e.trace,null,'no trace outside a measurement');assert.equal(d.report().segments.length,0);
@@ -563,21 +563,20 @@ test('frames left untreated by a busy GPU are counted in the segment of the meas
  const a=api(),d=a.createDiagnostics(),b=a.createBudget(),s=a.normalize({});d.busy(3);
  d.start();d.frame(a.segmentConfig(s,b,64,36,64,36,0,false,true,'webgl2'),0);d.busy(2);d.busy(0);d.busy(1);d.stop();
  assert.equal(d.report().segments[0].gpuBusySkipped,3);});
-// Audit 10.2.4 E4: the temporal path reads the previous raw frame from the other of two upload textures, not from a
-// full-size copy made every frame.
-test('temporal frames reuse the previous upload instead of copying it',()=>{
+// Zero-vector Estabilidade (2026-11-29): the temporal path is one pass over the frame and the history, on one upload texture.
+test('temporal runs one pass on a single upload texture',()=>{
  const a=api(),uploads=[],base=renderGl();let bound=null,id=0;
  const gl=new Proxy(base,{get(t,k){if(k==='createTexture')return ()=>({id:++id});if(k==='bindTexture')return (_,tex)=>{bound=tex;};
   if(k==='texImage2D')return (...args)=>{if(args.length===6)uploads.push(bound);};return t[k];}});
- const d=a.createDiagnostics(),e=new a.Engine(gl,{...shaderSet,downsample:shaderSet.copy},{diagnostics:d}),video={videoWidth:64,videoHeight:36},s=a.normalize({temporal:.5,deband:.6});
+ const d=a.createDiagnostics(),e=new a.Engine(gl,shaderSet,{diagnostics:d}),video={videoWidth:64,videoHeight:36},s=a.normalize({temporal:.5,deband:.6});
  const draws=[],draw=e.draw.bind(e);e.draw=(name,target,w,h,textures={},u)=>{draws.push({name,textures});return draw(name,target,w,h,textures,u);};
  d.start();for(let i=0;i<3;i++)assert.ok(e.render(video,64,36,s,i/30));d.stop();
  const seq=d.report().segments.flatMap(x=>x.passes.map(p=>p.sequence));
- assert.ok(seq.length&&seq.every(q=>/downsample,cut,motion,temporal/.test(q)&&!/copy/.test(q)),JSON.stringify(seq));
- assert.equal(uploads.length,3);assert.notEqual(uploads[0],uploads[1]);assert.equal(uploads[0],uploads[2],'two upload textures alternate');
- const motion=draws.filter(x=>x.name==='motion');assert.equal(motion[1].textures.fullSource,uploads[1]);assert.equal(motion[1].textures.fullPrevious,uploads[0],'the previous raw frame is the other upload');
- assert.equal(Object.keys(e.targets).some(k=>k.startsWith('raw')),false,'no raw copies are allocated');
- const plain=a.normalize({deband:.6});uploads.length=0;e.render(video,64,36,plain,.2);e.render(video,64,36,plain,.233);assert.equal(uploads[0],uploads[1],'without temporal one upload texture is enough');});
+ assert.ok(seq.length&&seq.every(q=>/temporal/.test(q)&&!/downsample|cut|motion|copy/.test(q)),JSON.stringify(seq));
+ assert.equal(uploads.length,3);assert.ok(uploads[0]===uploads[1]&&uploads[1]===uploads[2],'one upload texture');
+ assert.equal(Object.keys(e.targets).some(k=>/^(low|motion|cut|raw)/.test(k)),false,'no motion-search targets');
+ const temporal=draws.filter(x=>x.name==='temporal');assert.equal(temporal.length,3);
+ assert.deepEqual(Object.keys(temporal[1].textures).sort(),['history','source']);});
 // Audit 10.2.4: temporal and the separate AA run on WebGPU too; only neural restoration hands frames to WebGL2.
 test('only neural restoration is WebGL2-only in the frame plan',()=>{const a=api(),b=a.createBudget(),plan=s=>a.framePlan(a.normalize(s),b,1920,1080,2560,1440,true);
  assert.equal(a.rendererSupports(plan({temporal:.5,antialias:.5})),true);assert.equal(plan({temporal:.5,antialias:.5}).antialiasPath,'separate');
