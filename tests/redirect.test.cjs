@@ -25,3 +25,10 @@ test('follows SPA navigation',()=>{const r=load(),w=fakeWindow('/pt-BR');r.insta
 test('back/forward navigation to /play redirects',()=>{const r=load(),w=fakeWindow('/pt-BR');r.install(w);w.location.pathname='/play';w.fire('popstate');assert.deepEqual(w.replaced,['https://play.xbox.com/']);});
 test('does nothing outside www.xbox.com',()=>{const r=load(),w=fakeWindow('/play','play.xbox.com'),push=w.history.pushState;r.install(w);
  assert.deepEqual(w.replaced,[]);assert.equal(w.history.pushState,push);});
+// Loop guards: play.xbox.com's "Exit preview" answers 302 to www.xbox.com/play, and a bounce back must not loop.
+function guarded(path,{referrer='',storage={}}={}){const w=fakeWindow(path);w.document={referrer};
+ w.sessionStorage={getItem:k=>storage[k]??null,setItem(k,v){storage[k]=String(v);}};return {w,storage};}
+test('arriving from play.xbox.com (Exit preview) stays on www',()=>{const r=load(),{w}=guarded('/play',{referrer:'https://play.xbox.com/library'});r.install(w);assert.deepEqual(w.replaced,[]);});
+test('a second arrival within 10 s of a redirect stays on www',()=>{const r=load(),storage={};
+ const first=guarded('/play',{storage});r.install(first.w);assert.deepEqual(first.w.replaced,['https://play.xbox.com/']);
+ const again=guarded('/play',{storage});r.install(again.w);assert.deepEqual(again.w.replaced,[],'no loop');});
