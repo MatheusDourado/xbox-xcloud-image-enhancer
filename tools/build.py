@@ -33,7 +33,7 @@ for expression in ['e + (e - gaussianBlur) * sharpenFactor / 3.0','mix(e, outCol
     assert filtered.count(needle)==1
     filtered=filtered.replace(needle,'return limitSharpen(e,'+expression+','+bounds+');')
 shaders['casFiltered']=filtered
-inputs=[Path('tools/build.py'),Path('tools/nn_glsl.py'),*sorted(Path('src').rglob('*.*'))]
+inputs=[Path('LICENSE'),Path('tools/build.py'),Path('tools/nn_glsl.py'),*sorted(Path('src').rglob('*.*'))]
 fingerprint=hashlib.sha256(b''.join(p.as_posix().encode()+b'\0'+p.read_bytes() for p in inputs if p.is_file())).hexdigest()
 build='globalThis.BxBuild='+json.dumps({'version':'11.0.0','sourceSha256':fingerprint})+';\n'
 # UI translations (src/i18n.js) come first: every module below reads BxI18n.
@@ -62,6 +62,7 @@ play_header='''// ==UserScript==
 // ==/UserScript==
 "use strict";
 '''
+play_header += '/*! src/player.js and the CAS shader derive from Better xCloud.\n' + Path('LICENSE').read_text(encoding='utf-8') + '*/\n'
 play=play_header+Path('src/play/redirect.js').read_text(encoding='utf-8')+"BxRedirect.install(window);\nif (location.hostname !== 'www.xbox.com') {\n"+Path('src/play/prelude.js').read_text(encoding='utf-8')+Path('src/player.js').read_text(encoding='utf-8')+bundle+'\n'+'\n'.join(Path('src/'+n).read_text(encoding='utf-8') for n in ('image-filter.js','panel.js','hud.js','play/host.js'))+'\n}\n'
 Path('xcloud-enhanced.user.js').write_text(play,encoding='utf-8',newline='\n')
 print('Built xcloud-enhanced.user.js v11.0.0 and the shared bundle')
