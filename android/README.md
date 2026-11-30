@@ -1,10 +1,10 @@
-# xCloud Enhanced para Android — v10.2.6
+# xCloud Enhanced para Android — v11.0.0
 
-App Android próprio (WebView) que abre o `play.xbox.com` e injeta o userscript desta versão (`xcloud-enhanced.user.js`, tratamento de imagem **v10.2.6**). Não depende do Better xCloud nem é o app dele.
+App Android próprio (WebView) que abre o `play.xbox.com` e injeta o userscript desta versão (`xcloud-enhanced.user.js`, tratamento de imagem **v11.0.0**). Não depende do Better xCloud nem é o app dele.
 
 ## Instalar
 
-1. Baixe `xcloud-imagefilter-10.2.6.apk` em [Releases](https://github.com/MatheusDourado/xbox-xcloud-image-enhancer/releases/latest) (gerado pela CI a partir do commit da versão).
+1. Baixe `xcloud-imagefilter-11.0.0.apk` em [Releases](https://github.com/MatheusDourado/xbox-xcloud-image-enhancer/releases/latest) (gerado pela CI a partir do commit da versão).
 2. No celular, permita instalar apps da fonte usada (navegador ou gerenciador de arquivos) e instale.
 3. Abra **xCloud Enhanced** (ícone de nuvem com controle), faça login na conta Microsoft e entre num jogo.
 4. O painel **Tratamento de imagem** abre pelo botão redondo **xCloud Enhanced**. Em **05 Indicadores e ferramentas**, ligue os indicadores no jogo: no celular eles ficam na faixa preta ao lado do vídeo.

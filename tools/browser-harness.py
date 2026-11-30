@@ -71,7 +71,7 @@ probe=r'''
  BxImageFilter.settings.processingMode='quality';player.updateFrame();check(player.gl.getError()===player.gl.NO_ERROR,'Quality processing mode remains valid');
  const qualityPixels=readPlayer();check(Math.abs(qualityPixels[(40*128+20)*4]-85)<=1,'Quality halo limiter preserves uniform region luminance');
  const menu=document.createElement('section');document.body.append(menu);BxImageFilter.panel.mount(menu);
- check(menu.querySelector('[data-bx-restoration="v10.2.6"]')&&!document.getElementById('bx-image-filter-panel'),'Controls mount inside the supplied container');
+ check(menu.querySelector('[data-bx-restoration="v11.0.0"]')&&!document.getElementById('bx-image-filter-panel'),'Controls mount inside the supplied container');
  const sleep=ms=>new Promise(r=>setTimeout(r,ms)),root=menu.querySelector('.bxif-panel');
  // The D-pad on a focused range: value = parseInt(value) + parseInt(step) * dir, then a non-bubbling 'input'.
  const pad=(el,dir)=>{el.value=(parseInt(el.value)+parseInt(el.step)*dir).toString();el.dispatchEvent(new InputEvent('input'));};
@@ -177,7 +177,7 @@ probe=r'''
   check(!player.bxTiming.pacer&&!Object.keys(player.bxEngine.targets).some(n=>n.startsWith('paced')),'Turning Fluidez off releases its textures and loop');
   const copyButton=[...menu2.querySelectorAll('button')].find(b=>b.textContent==='Copiar configuração');copyButton.click();await new Promise(r=>setTimeout(r,200));
   const exported=JSON.parse(menu2.querySelector('textarea').value);
-  check(exported.treatment&&'smoothing' in exported.treatment&&!('betterXcloud' in exported)&&exported.build==='10.2.6','Copy configuration exports the treatment settings');
+  check(exported.treatment&&'smoothing' in exported.treatment&&!('betterXcloud' in exported)&&exported.build==='11.0.0','Copy configuration exports the treatment settings');
   check(exported.status.neural==='off'&&['gpu','cadence'].includes(exported.status.measurement),'Copy configuration carries the neural state and the measurement kind');
   check(!menu2.querySelector('[aria-label="Codec (teste)"]')&&!menu2.querySelector('[data-bxif-key=refreshRate]'),'No codec test; refresh-rate control only inside the Android app');
   delete window.STATES;}

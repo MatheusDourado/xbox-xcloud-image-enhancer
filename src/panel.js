@@ -5,7 +5,7 @@
 // every action a <button>; nothing uses <select> or <svg>.
 (() => {
  const api = window.BxImageFilter, settings = api.settings, status = api.status, doc = document;
- const VERSION = 'v10.2.6';
+ const VERSION = 'v11.0.0';
  // True for a finite number (rejects null, NaN, Infinity and non-numbers).
  const num = v => typeof v === 'number' && Number.isFinite(v);
  const t = globalThis.BxI18n?.t || ((s, ...a) => s.replace(/\{(\d)\}/g, (m, i) => a[i] ?? m));
