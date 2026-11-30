@@ -13,27 +13,6 @@ test('untouched v9 saved defaults migrate once to the Spec 3 defaults; customise
  r=run(v9,true);assert.equal(r.s.sharpness,3);assert.equal(r.s.cleanup,.5);});
 test('diagnostic does not persist and color defaults stay neutral',()=>{const {context}=load('{"diagnostic":true,"contrast":999}');const a=context.window.BxImageFilter;assert.equal(a.diagnostic,false);assert.equal(a.settings.contrast,1);assert.equal(a.settings.saturation,1);assert.equal(a.status.mode,'waiting');});
 
-// Exercise the actual upstream singleton from the generated deliverable.
-test('new sessions recreate WebGL canvas and apply persisted player options',()=>{
- const source=fs.readFileSync('better-xcloud-image-filter.user.js','utf8');
- const start=source.indexOf('class StreamPlayerManager'),end=source.indexOf('function patchVideoApi',start);
- let created=0,destroyed=0;
- class CanvasPlayer{constructor(video){this.video=video;created++;}init(){}destroy(){destroyed++;}updateOptions(options){this.options=options;}}
- class VideoPlayer{init(){}clearFilters(){}updateOptions(){}}
- const context={VideoPlayer,WebGL2Player:CanvasPlayer,BX_FLAGS:{DeviceInfo:{}},assert};
- vm.runInNewContext(source.slice(start,end)+';globalThis.manager=StreamPlayerManager.getInstance();',context);
- const manager=context.manager;
- for(let i=0;i<3;i++){
-  const video={classList:{add(){},remove(){}}};manager.setVideoElement(video);manager.switchPlayerType('webgl2');manager.updateOptions({sharpness:4});
-  assert.equal(manager.canvasPlayer.video,video);assert.equal(manager.canvasPlayer.options.sharpness,4);
-  manager.destroy();assert.equal(manager.canvasPlayer,null);
- }
- assert.equal(created,3);assert.equal(destroyed,3);
-});
-test('controls are inserted beside native sharpness in the video menu',()=>{
- const source=fs.readFileSync('better-xcloud-image-filter.user.js','utf8');
- assert.ok(source.includes('"video.processing.sharpness",($parent) => {window.BxImageFilter.mountControls($parent);},"video.saturation"'));
-});
 test('the scaler choice is saved and validated on load',()=>{
  assert.equal(load('{"scaler":"sgsr"}').context.window.BxImageFilter.settings.scaler,'sgsr');
  assert.equal(load('{"scaler":"bogus"}').context.window.BxImageFilter.settings.scaler,'easu');
@@ -53,7 +32,7 @@ test('low-latency canvas (desynchronized) is off by default, only an explicit tr
  const a=context.window.BxImageFilter;a.update({desynchronized:true});assert.equal(JSON.parse(store['BxImageFilter.v9']).desynchronized,true,'saved');
  a.reset();assert.equal(a.settings.desynchronized,false);assert.equal(JSON.parse(store['BxImageFilter.v9']).desynchronized,false);
  // The production context asks for it only from the setting (the attribute is fixed at canvas creation).
- for(const file of ['script.js','better-xcloud-image-filter.user.js']){const attrs=[...fs.readFileSync(file,'utf8').matchAll(/getContext\(["']webgl2["'],\s*\{([^}]*)\}/g)].map(m=>m[1]);
+ for(const file of ['src/player.js']){const attrs=[...fs.readFileSync(file,'utf8').matchAll(/getContext\(["']webgl2["'],\s*\{([^}]*)\}/g)].map(m=>m[1]);
   assert.ok(attrs.length>0,file);for(const x of attrs)assert.match(x,/desynchronized:\s*globalThis\.BxImageFilter\?\.settings\?\.desynchronized\s*===\s*!0/,file);}
 });
 test('the renderer choice is saved and validated, Restaurar returns to auto, and it is a live key (no GPU adaptation reset)',()=>{
@@ -115,3 +94,6 @@ test('a renderer switch drops the temporal history of the engine that takes over
  now=100;player.$video.currentTime=0;player.updateFrame();assert.equal(player.bxRender,gpu);assert.equal(resets.gpu,1,'WebGPU takes over without the history of its last turn');
  gpu.supports=()=>false;now=120;player.$video.currentTime=.02;player.updateFrame();assert.equal(player.bxRender,gl);assert.equal(resets.gl,1);
 });
+test('no Better xCloud preferences in the API or the support summary',()=>{const {context}=load(null);context.screen={width:1080,height:2400};const a=context.window.BxImageFilter;
+ assert.equal(a.nativePref,undefined);assert.equal(a.mountControls,undefined);assert.equal(JSON.parse(a.configText()).betterXcloud,undefined);});
+test('saved Nativo loads as CAS',()=>{assert.equal(load('{"sharpening":"native"}').context.window.BxImageFilter.settings.sharpening,'cas');});

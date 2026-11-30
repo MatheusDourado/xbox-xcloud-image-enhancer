@@ -15,8 +15,7 @@ if [ ! -f "$ANDROID_JAR" ]; then
   curl -fsSL -o "$ANDROID_JAR" https://raw.githubusercontent.com/Sable/android-platforms/master/android-34/android.jar
 fi
 (cd .. && python3 tools/build.py)
-cp ../better-xcloud-image-filter.user.js "$OUT/assets/userscript.js"
-cp ../xcloud-image-filter-play.user.js "$OUT/assets/play.js"
+cp ../xcloud-enhanced.user.js "$OUT/assets/enhanced.js"
 aapt package -f -m -J "$OUT/gen" -M AndroidManifest.xml -S res -I "$ANDROID_JAR"
 javac -nowarn -Xlint:-options -source 8 -target 8 -encoding UTF-8 -bootclasspath "$ANDROID_JAR" -d "$OUT/classes" $(find src "$OUT/gen" -name '*.java')
 # CI uses the runner's SDK build-tools (d8); dalvik-exchange is the apt route.

@@ -194,12 +194,10 @@
   safe = {left: parseFloat(cs.paddingLeft) || 0, right: parseFloat(cs.paddingRight) || 0};
   p.remove();
  }
- // Compact on the phone moves into the black bar beside a letterboxed video (16:9 or the chosen ratio).
+ // Compact on the phone moves into the black bar beside a letterboxed 16:9 video.
  function lateral() {
   if (settings.hud === 'off' || s !== 1) return null;
-  const pref = api.nativePref('video.ratio');
-  if (pref === 'fill') return null;
-  const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(pref || ''), ratio = m ? m[1] / m[2] : 16 / 9;
+  const ratio = 16 / 9;
   if (!safe) readSafe();
   const bar = (window.innerWidth - window.innerHeight * ratio) / 2, inset = String(settings.hudPosition).endsWith('left') ? safe.left : safe.right, usable = bar - inset;
   if (!(usable >= 60)) return null;
@@ -221,23 +219,11 @@
   attr(el, 'data-layout', f.kind);
   sizeSpark();
  }
- // Every 2 s at the start of a tick, before any write: below Better xCloud's stats bar when they
- // would overlap, and clear of its game bar in a bottom corner.
- function place() {
-  const pos = settings.hudPosition, bar = pos.startsWith('top') ? doc.querySelector('.bx-stats-bar:not(.bx-gone)') : null, gb = doc.getElementById('bx-game-bar');
-  let top = 0;
-  if (bar) { const b = bar.getBoundingClientRect(), me = el.getBoundingClientRect(); if (b.width && b.height && b.left < me.right && b.right > me.left) top = Math.ceil(b.bottom + 4); }
-  // The game bar (40×90 at the screen edge) sits in the letterbox bar too: the lateral column goes above it.
-  const clash = gb && gb.getAttribute('data-position') === pos, lat = f?.kind === 'lateral';
-  prop(el, '--bxif-top', top + 'px'); prop(el, '--bxif-gx', (clash && !lat ? 48 : 0) + 'px'); prop(el, '--bxif-gy', (clash && lat ? 98 : 0) + 'px');
- }
-
  /* ------------------------------ render ------------------------------ */
  const DEC = {hardware: 'HW', software: 'CPU'};
- // One HUD update (2 Hz): places, relayouts if needed and writes every value with its hysteresis grade.
+ // One HUD update (2 Hz): relayouts if needed and writes every value with its hysteresis grade.
  function render() {
   n++;
-  if (n % 4 === 1) place();
   if (layoutDirty) relayout();
   G.tick();
   const x = snapshot(), on = x.on, p = x.p, w = stateWord(), net = x.net;

@@ -119,21 +119,9 @@
   "en": "Low latency (desynchronized)",
   "es": "Baja latencia (desynchronized)"
  },
- "Better xCloud › Stream: Bitrate máximo → Ilimitado.": {
-  "en": "Better xCloud › Stream: Maximum bitrate → Unlimited.",
-  "es": "Better xCloud › Stream: Bitrate máximo → Ilimitado."
- },
- "Better xCloud › Stream: escolha 1080p.": {
-  "en": "Better xCloud › Stream: choose 1080p.",
-  "es": "Better xCloud › Stream: elige 1080p."
- },
  "Bitrate baixo": {
   "en": "Low bitrate",
   "es": "Bitrate bajo"
- },
- "Bitrate máximo limitado a {0} Mb/s no Better xCloud: use Ilimitado.": {
-  "en": "Max bitrate capped at {0} Mb/s in Better xCloud: use Unlimited.",
-  "es": "Bitrate máximo limitado a {0} Mb/s en Better xCloud: usa Ilimitado."
  },
  "Buffer": {
   "en": "Buffer",
@@ -299,13 +287,13 @@
   "en": "DIAGNOSTIC",
   "es": "DIAGNÓSTICO"
  },
- "Declara Tizen (TV), como o 1080p (HQ) do Better xCloud. Não medido neste site.": {
-  "en": "Tells the server Tizen (TV), like Better xCloud's 1080p (HQ). Not measured on this site.",
-  "es": "Declara Tizen (TV), como el 1080p (HQ) de Better xCloud. No medido en este sitio."
+ "Declara Tizen (TV) ao servidor. Não medido neste site.": {
+  "en": "Tells the server Tizen (TV). Not measured on this site.",
+  "es": "Declara Tizen (TV) al servidor. No medido en este sitio."
  },
- "Declara Windows e tela 1920×1080 ao servidor, como o Better xCloud: 1080p H.264 Main. Mais decodificação e latência no celular.": {
-  "en": "Tells the server Windows and a 1920×1080 screen, like Better xCloud: 1080p H.264 Main. More decoding and latency on phones.",
-  "es": "Declara Windows y pantalla 1920×1080 al servidor, como Better xCloud: 1080p H.264 Main. Más decodificación y latencia en el móvil."
+ "Declara Windows e tela 1920×1080 ao servidor: 1080p H.264 Main. Mais decodificação e latência no celular.": {
+  "en": "Tells the server Windows and a 1920×1080 screen: 1080p H.264 Main. More decoding and latency on phones.",
+  "es": "Declara Windows y pantalla 1920×1080 al servidor: 1080p H.264 Main. Más decodificación y latencia en el móvil."
  },
  "Decodificador (1 s):": {
   "en": "Decoder (1 s):",
@@ -567,10 +555,6 @@
   "en": "Start measurement",
   "es": "Iniciar medición"
  },
- "Ir para Renderizador": {
-  "en": "Go to Renderer",
-  "es": "Ir a Renderizador"
- },
  "Leve": {
   "en": "Light",
   "es": "Ligero"
@@ -674,10 +658,6 @@
  "Nativa": {
   "en": "Native",
   "es": "Nativa"
- },
- "Nativo": {
-  "en": "Native",
-  "es": "Nativo"
  },
  "Natural": {
   "en": "Natural",
@@ -963,14 +943,6 @@
   "en": "Renderer",
   "es": "Renderizador"
  },
- "Renderizador não é WebGL2: o tratamento está desligado.": {
-  "en": "Renderer is not WebGL2: image treatment is off.",
-  "es": "El renderizador no es WebGL2: el tratamiento está desactivado."
- },
- "Resolução alvo abaixo de 1080p.": {
-  "en": "Target resolution below 1080p.",
-  "es": "Resolución objetivo inferior a 1080p."
- },
  "Resolução de saída": {
   "en": "Output resolution",
   "es": "Resolución de salida"
@@ -1031,13 +1003,9 @@
   "en": "Output reduced to {0} to preserve smoothness",
   "es": "Salida reducida a {0} para preservar la fluidez"
  },
- "Script ativo em {0} ({1} v{2}, sem Better xCloud)": {
-  "en": "Script active on {0} ({1} v{2}, without Better xCloud)",
-  "es": "Script activo en {0} ({1} v{2}, sin Better xCloud)"
- },
- "Segue o Processamento do menu do Better xCloud (CAS/USM).": {
-  "en": "Follows Processing in the Better xCloud menu (CAS/USM).",
-  "es": "Sigue el Procesamiento del menú de Better xCloud (CAS/USM)."
+ "Script ativo em {0} ({1} v{2})": {
+  "en": "Script active on {0} ({1} v{2})",
+  "es": "Script activo en {0} ({1} v{2})"
  },
  "Seletiva": {
   "en": "Selective",
@@ -1074,10 +1042,6 @@
  "Sem float": {
   "en": "No float",
   "es": "Sin float"
- },
- "Sem menu do Better xCloud neste site: aplica o processamento salvo ({0}; CAS por padrão).": {
-  "en": "No Better xCloud menu on this site: applies the saved processing ({0}; CAS by default).",
-  "es": "Sin menú de Better xCloud en este sitio: aplica el procesamiento guardado ({0}; CAS por defecto)."
  },
  "Sem quadros recentes do tratamento. Entre num jogo: a imagem é filtrada assim que o stream começa.": {
   "en": "No recent treated frames. Enter a game: the image is filtered as soon as the stream starts.",
@@ -1134,10 +1098,6 @@
  "Suaviza serrilhado; também suaviza textura.": {
   "en": "Smooths jaggies; also softens texture.",
   "es": "Suaviza el dentado; también suaviza la textura."
- },
- "Substituída pela Nitidez do Tratamento de imagem": {
-  "en": "Replaced by Image treatment Sharpness",
-  "es": "Sustituida por la Nitidez del Tratamiento de imagen"
  },
  "Superior direito": {
   "en": "Top right",

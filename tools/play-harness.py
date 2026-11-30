@@ -1,7 +1,7 @@
 from pathlib import Path
 # play.xbox.com userscript on a page with the new site's stream structure (docs/play-xbox-com.md):
 # div[data-testid=media-container] > video, srcObject set from a WebRTC loopback on ontrack, as
-# WebRtcStreamV1 does. Loads the built xcloud-image-filter-play.user.js as is.
+# WebRtcStreamV1 does. Loads the built xcloud-enhanced.user.js as is.
 probe=r'''
 (async()=>{
  const checks=[];function check(ok,label){if(!ok)throw new Error(label);checks.push(label);}
@@ -59,9 +59,9 @@ probe=r'''
  let leaked=0;const spy=()=>leaked++;window.addEventListener('keydown',spy);
  dialog.querySelector('.bxif-panel button')?.dispatchEvent(new KeyboardEvent('keydown',{key:'a',bubbles:true}));
  window.removeEventListener('keydown',spy);check(leaked===0,'Keys typed in the panel do not reach the game');
- // Método Nativo on the new site (audit 12.1): no Better xCloud menu, the saved processing (CAS by default) applies.
- {const m=dialog.querySelector('input[data-bxif-key=sharpening]'),hint=m.closest('.bxif-row').querySelector('.bxif-hint'),pick=i=>{m.value=String(i);m.dispatchEvent(new InputEvent('input'));};
-  pick(3);check(api.settings.sharpening==='native'&&/Sem menu do Better xCloud neste site: aplica o processamento salvo \(CAS; CAS por padrão\)/.test(hint.textContent)&&!/Segue o Processamento/.test(hint.textContent),'Nativo hint says the saved processing applies on the new site');
+ // Método has three options: USM, CAS and RCAS.
+ {const m=dialog.querySelector('input[data-bxif-key=sharpening]'),pick=i=>{m.value=String(i);m.dispatchEvent(new InputEvent('input'));};
+  pick(2);check(api.settings.sharpening==='rcas'&&m.max==='2','Método offers USM, CAS and RCAS only');
   pick(0);check(api.settings.sharpening==='usm','Método back to USM');}
  await until(()=>api.status.net&&api.status.net.fpsReceived>0,5000,'telemetry from getStats');
  check(true,`Stream telemetry reads the tracked connection (${api.status.net.codec}, ${Math.round(api.status.net.fpsReceived)} FPS)`);
@@ -99,4 +99,4 @@ probe=r'''
 })().catch(e=>{document.getElementById('result').textContent=JSON.stringify({error:e.message});console.error(e);});
 '''
 Path('output/playwright').mkdir(parents=True,exist_ok=True)
-Path('output/playwright/play-harness.html').write_text('<!doctype html><meta charset="utf-8"><pre id="result">Running</pre><script src="../../xcloud-image-filter-play.user.js"></script><script>'+probe+'</script>',encoding='utf-8')
+Path('output/playwright/play-harness.html').write_text('<!doctype html><meta charset="utf-8"><pre id="result">Running</pre><script src="../../xcloud-enhanced.user.js"></script><script>'+probe+'</script>',encoding='utf-8')

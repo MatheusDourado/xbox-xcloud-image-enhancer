@@ -38,13 +38,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.TreeSet;
 
 public class MainActivity extends Activity {
-    private static final String START_URL = "https://www.xbox.com/play";
+    private static final String START_URL = "https://play.xbox.com/";
     private WebView webView;
-    private String userscript;
-    // play.xbox.com (new site, no Better xCloud): the treatment bound straight to the stream video.
-    private String playScript;
+    // xcloud-enhanced.user.js: the treatment on play.xbox.com; on www.xbox.com it only sends /play to play.xbox.com.
+    private String script;
     private boolean documentStart;
-    private boolean playDocumentStart;
     private SharedPreferences prefs;
     private String refreshRates = "[]";
     // Page the bridge serves; file and clipboard calls are refused for any other site.
@@ -83,10 +81,8 @@ public class MainActivity extends Activity {
 
         webView.addJavascriptInterface(new Bridge(), "BxAndroid");
 
-        userscript = wrap(readAsset("userscript.js"));
-        documentStart = DocumentStart.add(webView, userscript, new String[]{"https://www.xbox.com"});
-        playScript = wrapPlay(readAsset("play.js"));
-        playDocumentStart = DocumentStart.add(webView, playScript, new String[]{"https://play.xbox.com"});
+        script = wrap(readAsset("enhanced.js"));
+        documentStart = DocumentStart.add(webView, script, new String[]{"https://www.xbox.com", "https://play.xbox.com"});
         if (!documentStart) {
             Toast.makeText(this, getString(R.string.late_injection), Toast.LENGTH_LONG).show();
         }
@@ -108,11 +104,8 @@ public class MainActivity extends Activity {
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 currentUrl = url == null ? "" : url;
                 // Fallback for old WebView builds; the wrapper ignores a second run.
-                if (!documentStart && url != null && url.startsWith("https://www.xbox.com/")) {
-                    view.evaluateJavascript(userscript, null);
-                }
-                if (!playDocumentStart && url != null && url.startsWith("https://play.xbox.com/")) {
-                    view.evaluateJavascript(playScript, null);
+                if (!documentStart && url != null && (url.startsWith("https://www.xbox.com/") || url.startsWith("https://play.xbox.com/"))) {
+                    view.evaluateJavascript(script, null);
                 }
             }
         });
@@ -254,26 +247,10 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Applies the userscript @match/@exclude rules, top frame only, once per document. */
+    /** Runs the userscript in the top frame of www.xbox.com or play.xbox.com, once per document (as its @match and @noframes). */
     private static String wrap(String script) {
-        return "(function(){var p=location.pathname,s=location.search;"
-                + "if(window.top!==window||window.__bxImageFilter)return;"
-                + "if(!(/^\\/[^\\/]+\\/play/.test(p)||(/^\\/[^\\/]+\\/auth\\/msa/.test(p)&&/loggedIn/.test(s))))return;"
-                + "if(/\\/xbox-game-pass\\/play-day-one/.test(p))return;"
-                + "window.__bxImageFilter=true;"
-                + "window.BX_FLAGS=Object.assign({DeviceInfo:{deviceType:'android'}},window.BX_FLAGS||{});"
-                // xCloud picks the stream size from the reported OS: Android gets 720p. Unless the
-                // user already chose a target resolution, start at Better xCloud's 1080p (HQ).
-                + "try{var k='BetterXcloud',g=JSON.parse(localStorage.getItem(k)||'{}');"
-                + "if(!('stream.video.resolution' in g)){g['stream.video.resolution']='1080p-hq';localStorage.setItem(k,JSON.stringify(g));}}catch(e){}\n"
-                + script
-                + "\n})();";
-    }
-
-    /** play.xbox.com: top frame, once per document. The page's own CSP does not apply to injected scripts. */
-    private static String wrapPlay(String script) {
-        return "(function(){"
-                + "if(window.top!==window||location.hostname!=='play.xbox.com'||window.__bxImageFilterPlay)return;"
+        return "(function(){var h=location.hostname;"
+                + "if(window.top!==window||(h!=='www.xbox.com'&&h!=='play.xbox.com')||window.__bxImageFilterPlay)return;"
                 + "window.__bxImageFilterPlay=true;\n"
                 + script
                 + "\n})();";

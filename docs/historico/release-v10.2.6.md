@@ -1,8 +1,8 @@
 # v10.2.6 — Estabilidade de vetor zero
 
-Dois userscripts, `6.7.12-imagefilter.10.2.6` e `10.2.6-play`, e o app Android `10.2.6` (código 100206). [Versão anterior](historico/release-v10.2.5.md).
+Dois userscripts, `6.7.12-imagefilter.10.2.6` e `10.2.6-play`, e o app Android `10.2.6` (código 100206). [Versão anterior](release-v10.2.5.md).
 
-Design e medições: [spec](superpowers/specs/2026-11-29-temporal-estavel-design.md) e [Poco F7, 2026-11-29](medicoes/poco-baseline-2026-11-29/README.md).
+Design e medições: [spec](../superpowers/specs/2026-11-29-temporal-estavel-design.md) e [Poco F7, 2026-11-29](../medicoes/poco-baseline-2026-11-29/README.md).
 
 - **A Estabilidade (temporal) foi refeita sem busca de movimento.**
   - Cada pixel é misturado com o quadro anterior na mesma posição.

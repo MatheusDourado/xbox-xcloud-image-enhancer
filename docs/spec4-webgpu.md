@@ -11,7 +11,7 @@ Registro da Spec 4 na branch `claude/specs-autonomas`, em 2026-11-07. Primeira p
 - Port WGSL de todas as passadas do caminho espacial (`src/webgpu/`): `spatial` (Compressão, Degradês, Cor nas bordas, Detalhe e AA fundido), EASU, CAS/`casFiltered`, RCAS, SGSR e cópia.
 - Renderizador `src/webgpu-engine.js`, com a mesma interface do `Engine` (`render`, `present`, `outputSize`, `budget`, `diagnostics`). As decisões de cada quadro vêm de `BxRestoration.framePlan`, compartilhado pelos dois renderizadores.
 - Importação do quadro com `importExternalTexture`. Uma variante por compute shader funde a conversão YUV→RGB na `spatial`, lendo blocos 32×32 para a memória de workgroup; ela fica desligada.
-- Opção **Renderizador** no painel (Auto, WebGL2, WebGPU, marcada EXP). O WebGPU desenha num canvas próprio, sob o do Better xCloud, que fica transparente.
+- Opção **Renderizador** no painel (Auto, WebGL2, WebGPU, marcada EXP). O WebGPU desenha num canvas próprio, sob o do player WebGL2 (`src/player.js`; até a v10.2.6, o do Better xCloud), que fica transparente.
 - Fallback para o WebGL2 sem recarregar: em falha de criação, erro de validação, device perdido ou quadro que só o WebGL2 desenha (reconstrução neural; o temporal também até a auditoria 10.2.4).
 - `timestamp-query` alimenta o orçamento de GPU.
 - **Auto continua WebGL2 em todos os aparelhos** (`AUTO_WEBGPU` vazio).

@@ -12,7 +12,7 @@ Versão nova: `$ARGUMENTS` (formato `X.Y.Z`; sufixo `-beta.N` só na tag, vira p
 1. **Branch**: `release/vX.Y.Z` a partir da `main` atualizada.
 2. **Bump**: troque a versão anterior pela nova em todos os lugares:
    - `src/panel.js` (`VERSION`), `src/restoration-engine.js` (`version` do relatório e nome do arquivo de diagnóstico), `src/i18n.js` (comentário);
-   - `tools/build.py` (`BxBuild.version`, `@version` dos dois userscripts, mensagem final);
+   - `tools/build.py` (`BxBuild.version`, `@version` do userscript, mensagem final);
    - `android/AndroidManifest.xml` (`versionName` e `versionCode` `MMmmpp`);
    - `tests/engine.test.cjs`, `tools/browser-harness.py`, `tools/capture-harness.py` (há também a forma com ponto escapado em regex, `10\.1\.3`: procure as duas);
    - `README.md` (versão atual, nome do APK, linha nova na tabela do histórico), `android/README.md`.

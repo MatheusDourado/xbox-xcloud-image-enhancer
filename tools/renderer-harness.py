@@ -1,5 +1,5 @@
 from pathlib import Path
-# Spec 4: the renderer choice in the real player hook (WebGL2Player from script.js + image-filter.js). WebGPU
+# Spec 4: the renderer choice in the real player hook (WebGL2Player from src/player.js + image-filter.js). WebGPU
 # draws on its own canvas under the WebGL2 one; temporal hands frames back to WebGL2; a failure or a lost
 # device falls back to WebGL2 without a reload; direct capture feeds VideoFrames to WebGPU. Needs a WebGPU
 # adapter (run-browser-tests.py launches it with the WebGPU flags); without one it reports itself skipped.
@@ -79,7 +79,8 @@ probe=r'''
  document.getElementById('result').textContent=JSON.stringify({passed:checks});
 })().catch(e=>{document.getElementById('result').textContent=JSON.stringify({error:e.message});console.error(e);});
 '''
-original=Path('script.js').read_text(encoding='utf-8');a=original.index('class WebGL2Player');b=original.index('class VideoPlayer',a)
-base="\nconst prefs={'video.processing.sharpness':2,'video.processing':'cas','video.processing.mode':'performance','video.player.type':'webgl2'};function getStreamPref(key){return prefs[key]??'default';}\nclass BaseCanvasPlayer {\n constructor(type,video){this.$video=video;this.$canvas=document.createElement('canvas');this.$canvas.width=128;this.$canvas.height=96;this.$canvas.style.cssText='width:320px;height:180px';document.body.append(this.$canvas);this.options={processing:'cas',processingMode:'performance',sharpness:2,brightness:100,contrast:100,saturation:100};}\n toFilterId(){return 2;}destroy(){this.isStopped=true;if(this.$canvas.isConnected)this.$canvas.remove();}setTargetFps(t){this.targetFps=t;}\n}\n"
+# Our WebGL2Player (src/player.js) over this page's BaseCanvasPlayer stub (fixed-size canvas).
+original=Path('src/player.js').read_text(encoding='utf-8');a=original.index('class WebGL2Player');b=len(original)
+base="\n\nclass BaseCanvasPlayer {\n constructor(type,video){this.$video=video;this.$canvas=document.createElement('canvas');this.$canvas.width=128;this.$canvas.height=96;this.$canvas.style.cssText='width:320px;height:180px';document.body.append(this.$canvas);this.options={processing:'cas',processingMode:'performance',sharpness:2,brightness:100,contrast:100,saturation:100};}\n toFilterId(){return 2;}destroy(){this.isStopped=true;if(this.$canvas.isConnected)this.$canvas.remove();}setTargetFps(t){this.targetFps=t;}\n}\n"
 Path('output/playwright').mkdir(parents=True,exist_ok=True)
 Path('output/playwright/renderer-harness.html').write_text('<!doctype html><meta charset="utf-8"><pre id="result">Running</pre><script src="../restoration.bundle.js"></script><script>'+base+original[a:b]+''.join(Path('src/'+n).read_text(encoding='utf-8') for n in ('image-filter.js','panel.js','hud.js'))+probe+'</script>',encoding='utf-8')

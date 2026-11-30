@@ -13,7 +13,9 @@
     if(['auto','native','1440','2160'].includes(value.output)||/^\d{3,4}$/.test(value.output)&&value.output>=360&&value.output<=2160)result.output=String(value.output);
     if([0,3,6,10].includes(value.gpuBudget))result.gpuBudget=value.gpuBudget;
     if(['original','cas','filtered'].includes(value.mode))result.mode=value.mode;
-    if(['usm','cas','rcas','native'].includes(value.sharpening))result.sharpening=value.sharpening;
+    if(['usm','cas','rcas'].includes(value.sharpening))result.sharpening=value.sharpening;
+    // The removed 'native' option applied the saved processing (CAS by default): saved values keep that method.
+    else if(value.sharpening==='native')result.sharpening=value.processing==='usm'?'usm':'cas';
     if(['easu','sgsr'].includes(value.scaler))result.scaler=value.scaler;
     if(['auto','webgl2','webgpu'].includes(value.renderer))result.renderer=value.renderer;
     // play.xbox.com only (src/play/prelude.js): the resolution asked of the server and the decode-time cap. Read
@@ -122,7 +124,7 @@
     if(this.over>=30){this.degrade();this.over=0;}
   }};}
   // Reference for the cadence adaptation without GPU timers: the frames the decoder delivers right now,
-  // under Better xCloud's FPS limit. It follows the game (about 60 FPS in menus, 30 in a match) and falls
+  // under the player's FPS limit. It follows the game (about 60 FPS in menus, 30 in a match) and falls
   // with the network, so a stream problem never reads as GPU overload. Under 10 FPS it is a stall: no reference.
   function liveCadence(received,limit){if(!Number.isFinite(received)||received<10)return null;return limit>0?Math.min(received,limit):received;}
   // Fraction of the live rate the frames shown must stay above, per path and target rate (Spec 3 item 6).
@@ -241,7 +243,7 @@
       // Counts a GPU disjoint event (the pending timer queries were discarded).
       disjoint(){if(recording)disjoints++;},
       // Measurement report (schema 4): limits, frame rows, per-segment summaries, timeline and events.
-      report(){return {schema:4,version:'10.2.6',build:globalThis.BxBuild??null,started,ended,stopReason,recording,metadata,disjoints,
+      report(){return {schema:4,version:'11.0.0',build:globalThis.BxBuild??null,started,ended,stopReason,recording,metadata,disjoints,
         sampleLimit:{gpu:GPU_LIMIT,intervals:RAW_LIMIT,timeline:TIMELINE_LIMIT,events:EVENT_LIMIT,frames:FRAME_LIMIT},truncated:gpuCount>=GPU_LIMIT||raw.frame>=RAW_LIMIT||raw.cost>=RAW_LIMIT||timelineCut||eventsCut||frameCut||segments.length>=256,eventsTruncated:eventsCut,
         // Schema 4 (audit C09): frames = [id, segment, renderedMs, presentedMs, state]; passes[] lists the sequences
         // as scheduled (a deferred last pass is marked @present); presentation says how many of them ran.
@@ -268,7 +270,7 @@
       const codec=stats.get(item.codecId);row.codec=codec?{mimeType:codec.mimeType,sdpFmtpLine:codec.sdpFmtpLine,h264Profile:h264Profile(codec.sdpFmtpLine)}:null;result.rtc.push(row);
     });}catch{result.rtcUnavailable=true;}return result;
   }
-  // Decoder summary from two inbound-rtp video snapshots: DT as in Better xCloud's stats bar
+  // Decoder summary from two inbound-rtp video snapshots: DT = Δ totalDecodeTime / Δ framesDecoded
   // (decode time per frame) plus hardware/software when the browser exposes it. Chrome may hide
   // decoderImplementation/powerEfficientDecoder for privacy; then the kind is 'unknown'.
   // H.264 profile from profile-level-id (first byte, profile_idc): 42 Baseline, 4d Main, 64 High.
@@ -276,7 +278,7 @@
     const id=/profile-level-id=([0-9a-f]{2})/i.exec(fmtp||'')?.[1]?.toLowerCase();
     return {'42':'Baseline','4d':'Main','58':'Extended','64':'High'}[id]||null;
   }
-  // Video pipeline summary from two inbound-rtp snapshots: DT as in Better xCloud's stats bar
+  // Video pipeline summary from two inbound-rtp snapshots: DT = Δ totalDecodeTime / Δ framesDecoded
   // (decode time per frame), jitter buffer delay per emitted frame, received FPS, plus
   // hardware/software when the browser exposes it (Chrome may hide it; then 'unknown').
   function decoderSummary(previous,current){
@@ -455,7 +457,7 @@
   // Indented JSON with each samplesMs array on one line (one number per line would multiply the size).
   function reportText(report){return JSON.stringify(report,(k,v)=>k==='samplesMs'&&Array.isArray(v)?'@@'+JSON.stringify(v)+'@@':v,2).replace(/"@@(\[[^"]*\])@@"/g,'$1');}
   // The Android app's WebView cannot download blobs: its bridge saves the file to Downloads instead.
-  function downloadReport(report){const name='bx-v10.2.6-diagnostics-'+Date.now()+'.json';
+  function downloadReport(report){const name='bx-v11.0.0-diagnostics-'+Date.now()+'.json';
     const text=reportText(report);
     if(typeof globalThis.BxAndroid?.saveFile==='function'){const where=globalThis.BxAndroid.saveFile(name,'application/json',text);if(where)return where;}
     const url=URL.createObjectURL(new Blob([text],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -510,10 +512,10 @@
       if(s.upscale&&outW>w&&outH>h)plan.scaler=s.scaler==='sgsr'?'sgsr':'easu';
     }
     // One last pass to the output: SGSR (scaling and sharpening, with the finishing of the sharpening
-    // pass), or one sharpening stage. 'native' follows the Better xCloud menu (CAS/USM). The
-    // reference applies the same method and strength with the unmodified upstream shader.
+    // pass), or one sharpening stage. The CAS reference applies the same method and strength without the
+    // treatment's limiter (src/shaders/cas.glsl).
     if(plan.scaler==='sgsr')plan.final={name:'sgsr',key:'source',uniforms:{...sgsrParams(s.sharpness),brightness:1,contrast:s.contrast,saturation:s.saturation,shadows:s.shadows,deband:s.deband*budget.debandScale,diagnostic}};
-    else{const method=s.sharpening==='native'?s.processing:s.sharpening;
+    else{const method=s.sharpening;
       const name=s.mode!=='original'&&method==='rcas'?'rcas':filtered?'casFiltered':'cas';
       plan.final={name,key:'data',filterId:method==='usm'?1:2,uniforms:{iResolution:[outW,outH],qualityMode:filtered&&quality,rcasStrength:s.sharpness/10,haloMargin:(2+s.sharpness)/255,noiseFloor:s.noiseFloor/255,lumaSharpen:s.lumaSharpen,sharpenFactor:s.mode==='original'?0:s.mode==='cas'?s.sharpness/1.2:s.sharpness/(quality?1:1.2),brightness:1,contrast:filtered?s.contrast:1,saturation:filtered?s.saturation:1,shadows:filtered?s.shadows:0,deband:filtered?s.deband*budget.debandScale:0,diagnostic}};}
     plan.gl=plan.neural>0;

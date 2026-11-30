@@ -1,4 +1,4 @@
-// Better xCloud adapter for the shared restoration engine: rendering, frame timing, stream telemetry
+// Canvas player adapter (src/player.js) for the shared restoration engine: rendering, frame timing, stream telemetry
 // and the window.BxImageFilter API read by the panel (panel.js) and the in-game HUD (hud.js).
 (() => {
  const t=globalThis.BxI18n?.t||((s,...a)=>s.replace(/\{(\d)\}/g,(m,i)=>a[i]??m));
@@ -26,7 +26,7 @@
   // until a WebGPU engine is created or, while AUTO_WEBGPU names a GPU, the adapter is probed once.
   renderer:{setting:settings.renderer,active:'webgl2',state:'webgl2',reason:'',adapter:null,timestamps:null,warmMs:null,probe:null},
   // play.xbox.com (BxPlayStream.info): the stream settings, what the last session asked of the server and whether the
-  // site's decoding time is being capped (capActive); null on the Better xCloud build.
+  // site's decoding time is being capped (capActive); null before the host reads it.
   stream:null,
   // Real refresh rate of the panel right now (Android app bridge, Display.getRefreshRate); null in a browser.
   panelHz:null,
@@ -74,8 +74,6 @@
   applyPreset(name){const p=BxRestoration.presets[name];if(p)api.update({...p.values});},
   // Name of the preset the current settings match (BxRestoration.presetOf).
   preset:()=>BxRestoration.presetOf(settings),
-  // Better xCloud keeps stream.*, server.* and userAgent.* as global prefs; video.* per stream/game.
-  nativePref(k){try{if(/^(stream|server|userAgent)\./.test(k))return typeof getGlobalPref==='function'?getGlobalPref(k):undefined;return typeof getStreamPref==='function'?getStreamPref(k):undefined;}catch{return undefined;}},
   // True while a frame was treated in the last 2.5 s.
   get active(){return !!status.lastFrame&&Date.now()-status.lastFrame<2500;},
   // Whether direct capture can run here (MediaStreamTrackProcessor and VideoFrame exist).
@@ -93,7 +91,7 @@
    engine.diagnostics.start({userAgent:navigator.userAgent,renderer:gpu?'WebGPU '+[engine.adapter?.vendor,engine.adapter?.architecture].filter(Boolean).join(' '):engine.gl.getParameter(engine.gl.RENDERER),api:gpu?'webgpu':'webgl2',timer:!!engine.ext,gpuMethod:engine.ext?(gpu?'timestamp':'timer'):engine.fenceTiming?'fence':null,floatTargets:engine.floatTargets,
     gpu:unmasked,spatialPrecision:glEngine?.spatialPrecision??null,parallelCompile:!!glEngine?.parallelCompile,warmMs:glEngine?.warmMs??null,
     screen:{width:sc?.width??null,height:sc?.height??null,dpr:window.devicePixelRatio??null,refreshPref:androidCall('getRefreshRate')},app:androidCall('getAppInfo'),
-    betterXcloud:nativePrefs(),capture:{...status.capture},smoothing:status.smoothing??null,initial});
+    capture:{...status.capture},smoothing:status.smoothing??null,initial});
    const id=engine.diagnostics.startedAt;measureRefresh().then(hz=>{if(engine.diagnostics.startedAt===id)engine.diagnostics.annotate({refreshMeasuredHz:hz});});
    return true;},
   // True while the active engine's diagnostics are recording.
@@ -109,17 +107,15 @@
   // Clipboard: the Android app's bridge first (its WebView may deny navigator.clipboard).
   async copyText(text){try{if(window.BxAndroid?.copyText?.(text))return true;}catch{}try{await navigator.clipboard.writeText(text);return true;}catch{return false;}},
   // Configuration summary to paste in a support conversation (no account data).
-  configText(){const native=nativePrefs();
+  configText(){
    const o=status.origin,round=v=>typeof v==='number'?Math.round(v*10)/10:v;
    return JSON.stringify({build:globalThis.BxBuild?.version,app:window.BxAndroid?.getAppInfo?.()??null,screen:`${screen.width}×${screen.height} @${window.devicePixelRatio}`,
     status:{resolution:status.resolution,stream:status.stream,panelHz:status.panelHz,fps:round(status.fps),fpsShown:round(status.fpsShown),fpsTreated:round(status.fpsTreated),gpuP95:status.gpuP95,gpuEstimate:status.gpuEstimate,measurement:status.measurement,adaptation:status.adaptation,cuts:status.cuts.map(c=>c.reason),effective:status.effective,neural:status.neural,smoothing:status.smoothing,fluidity:status.fluidity,capture:status.capture,adaptive:status.adaptive},
     pacing:status.pacing&&{meanMs:round(status.pacing.meanMs),deviationMs:round(status.pacing.deviationMs),p95Ms:round(status.pacing.p95Ms),hitches:status.pacing.hitches},
     origin:o&&{server:o.server&&[round(o.server.meanMs),round(o.server.deviationMs)],arrival:o.arrival&&[round(o.arrival.meanMs),round(o.arrival.deviationMs)],missed:o.missed,presented:o.presented},
     net:status.net&&Object.fromEntries(Object.entries(status.net).map(([k,v])=>[k,k==='bitsPerPixel'&&typeof v==='number'?Math.round(v*1000)/1000:round(v)])),warnings:status.warnings.map(w=>w.text),
-    preset:api.preset(),treatment:BxRestoration.normalize(settings),betterXcloud:native},null,1);},
+    preset:api.preset(),treatment:BxRestoration.normalize(settings)},null,1);},
  };
- // Better xCloud settings that shape the stream, for the configuration summary and the measurement.
- function nativePrefs(){const native={};for(const k of ['stream.video.resolution','stream.video.codecProfile','stream.video.maxBitrate','stream.video.preventResolutionDrops','server.region','server.bypassRestriction','userAgent.profile','video.player.type','video.processing','video.processing.mode','video.processing.sharpness','video.maxFps','video.player.powerPreference'])native[k]=api.nativePref(k)??null;return native;}
  // Calls the Android app bridge method name (window.BxAndroid); null outside the app or on error.
  function androidCall(name){try{const v=window.BxAndroid?.[name]?.();return v===undefined?null:v;}catch{return null;}}
  // Display refresh rate from 30 animation frames (median interval); null when the page is hidden.
@@ -203,10 +199,7 @@
  const MAX_BITRATE=15360000;
  // Rebuilds status.warnings from native prefs, telemetry and budget cuts; also reads panelHz and gpuBusy.
  function updateWarnings(){
-  const w=[],pref=api.nativePref,net=status.net,dec=v=>v.toFixed(1).replace('.',globalThis.BxI18n?.decimal??',');
-  if(pref('video.player.type')!==undefined&&pref('video.player.type')!=='webgl2')w.push({level:'error',key:'renderer',text:t('Renderizador não é WebGL2: o tratamento está desligado.')});
-  const bitrate=pref('stream.video.maxBitrate');if(bitrate>0&&bitrate<MAX_BITRATE)w.push({level:'warn',key:'bitrate',text:t('Bitrate máximo limitado a {0} Mb/s no Better xCloud: use Ilimitado.',dec(bitrate/1024000))});
-  const resolution=pref('stream.video.resolution');if(resolution&&!/^1080p/.test(resolution)&&resolution!=='auto')w.push({level:'warn',key:'resolution',text:t('Resolução alvo abaixo de 1080p.')});
+  const w=[],net=status.net,dec=v=>v.toFixed(1).replace('.',globalThis.BxI18n?.decimal??',');
   if(net?.height&&net.height<1000)w.push({level:'warn',key:'stream',text:t('O servidor está enviando {0}p.',net.height)});
   if(net?.decoder==='software')w.push({level:'warn',key:'decoder',text:t('Decodificação por software (CPU).')});
   // The panel at 90 Hz or more with a ~60 FPS stream: measured on the Poco F7 as the largest local pacing problem
@@ -260,7 +253,7 @@
   if(player.bxTiming)return;
   const t=player.bxTiming={server:[],arrival:[],display:[],presentedLog:[],clock:BxRestoration.createRtpClock(),pendingRtp:null,metaId:null,raf:null,pacer:null,shown:null,vfAt:null,vfExpected:null,vfPresentation:null,vfReceive:null};
   const video=player.$video;if(!video?.requestVideoFrameCallback)return;
-  // Registered before Better xCloud's own draw callback, so a frame's metadata usually comes first;
+  // Registered before the player's own draw callback, so a frame's metadata usually comes first;
   // attach() covers the opposite order.
   const onMeta=(now,meta)=>{
    if(player.isStopped)return;t.metaId=video.requestVideoFrameCallback(onMeta);
@@ -325,7 +318,7 @@
  function freeSlot(t){const used=new Set([t.shown,...t.pacer.pending.map(f=>f.slot)]);for(let i=0;i<5;i++){const name='paced'+i;if(!used.has(name))return name;}return t.pacer.pending[0]?.slot||'paced0';}
  // Renderer (Spec 4). The WebGL2 engine always exists. The WebGPU one draws on its own canvas, placed under
  // the WebGL2 canvas, which then turns transparent (opacity 0) and keeps receiving input. Both are positioned
- // alike: on www.xbox.com by Better xCloud's '#game-stream canvas' CSS, on play.xbox.com by the classes the host
+ // alike, by the classes the host
  // puts on the WebGL2 canvas (bxif-play-canvas), which syncCanvas copies. A WebGPU failure (creation, validation
  // error, device lost) or a frame only WebGL2 draws (neural restoration, temporal) shows WebGL2 again from the
  // next frame on, without a reload; after a failure WebGPU is retried only when the setting changes.
@@ -335,12 +328,10 @@
  let probing=false;
  // Probes the WebGPU adapter once for the auto renderer, only while AUTO_WEBGPU names a GPU.
  function probeAdapter(){if(probing||status.renderer.probe||!BxRestoration.AUTO_WEBGPU.length||!globalThis.BxWebGPU?.supported())return;probing=true;
-  BxWebGPU.probe({powerPreference:powerPreference()}).then(info=>{status.renderer.probe=adapterKey(info);},()=>{status.renderer.probe=adapterKey(null);});}
- // Better xCloud's video.player.powerPreference as a WebGPU powerPreference (high-performance by default).
- function powerPreference(){let power;try{power=typeof getStreamPref==='function'?getStreamPref('video.player.powerPreference'):undefined;}catch{}return power==='low-power'?'low-power':'high-performance';}
+  BxWebGPU.probe({powerPreference:'high-performance'}).then(info=>{status.renderer.probe=adapterKey(info);},()=>{status.renderer.probe=adapterKey(null);});}
  // Whether the renderer setting asks for WebGPU (auto: BxRestoration.autoRenderer of the probed adapter).
  function wantsWebGPU(){return settings.renderer==='webgpu'||settings.renderer==='auto'&&BxRestoration.autoRenderer(status.renderer.probe)==='webgpu';}
- // Better xCloud still draws or reads the WebGL2 canvas when WebGPU is off: only the GL context matters then.
+ // The player still draws or reads the WebGL2 canvas when WebGPU is off: only the GL context matters then.
  function renderable(player){return player.bxRender!==player.bxEngine||!!player.gl&&!player.gl.isContextLost();}
  // Switches the player to engine (canvas visibility, active engine) and restarts the cadence comparison.
  function setRenderer(player,engine){
@@ -372,7 +363,7 @@
   const g=player.bxGpu={state:'starting',canvas:document.createElement('canvas'),engine:null,css:null,classes:null};
   Object.assign(status.renderer,{state:'starting',reason:t('Preparando o WebGPU (compilação dos shaders)')});
   g.canvas.dataset.bxRenderer='webgpu';g.canvas.setAttribute('aria-hidden','true');player.$canvas.insertAdjacentElement('beforebegin',g.canvas);syncCanvas(player,g);
-  BxWebGPU.create(g.canvas,{powerPreference:powerPreference(),diagnostics:player.bxDiagnostics,settings:nativeSettings({...settings})}).then(engine=>{
+  BxWebGPU.create(g.canvas,{powerPreference:'high-performance',diagnostics:player.bxDiagnostics,settings:{...settings}}).then(engine=>{
    if(player.bxGpu!==g||player.isStopped){engine.destroy();return;}
    g.engine=engine;g.state='ready';engine.onfail=reason=>{if(player.bxGpu===g)gpuFailed(player,reason);};
    Object.assign(status.renderer,{state:'webgpu',reason:'',adapter:engine.adapter,timestamps:engine.timestamps,warmMs:Math.round(engine.warmMs),probe:adapterKey(engine.adapter)});
@@ -391,7 +382,7 @@
   if(ready)status.renderer.reason=ok?'':renderSettings.mode==='filtered'&&renderSettings.neural>0?t('Reconstrução neural só roda no WebGL2: usando WebGL2'):t('Preparando o WebGPU (compilação dos shaders)');
  }
  const proto=WebGL2Player.prototype,setup=proto.setupShaders,frame=proto.updateFrame,destroy=proto.destroy;
- // Restores Better xCloud's GL state and draws the frame with its original updateFrame (untreated).
+ // Restores the player's GL state and draws the frame with its own updateFrame (untreated copy).
  function fallback(player){const gl=player.gl;if(gl&&!gl.isContextLost()){gl.bindVertexArray(null);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,player.bxOriginalTexture);gl.useProgram(player.program);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,player.$canvas.width,player.$canvas.height);player.updateCanvas();frame.call(player);}}
  proto.setupShaders=async function(){
   await setup.call(this);if(this.isStopped||!this.gl)return;
@@ -401,7 +392,7 @@
   stopGpu(this);this.bxEngine?.destroy();this.bxRender=null;this.bxOriginalTexture=this.gl.getParameter(this.gl.TEXTURE_BINDING_2D);
   // One measurement per player, shared by the WebGL2 and WebGPU engines (and kept across a context restore).
   // The saved settings go to the constructor, so their spatial variant is compiled now, not inside the first frames (audit F8).
-  try{this.bxDiagnostics??=BxRestoration.createDiagnostics();this.bxEngine=new BxRestoration.Engine(this.gl,BxShaders,{diagnostics:this.bxDiagnostics,settings:nativeSettings({...settings})});this.bxRender=this.bxEngine;activeEngine=this.bxEngine;activePlayer=this;status.mode='ready';status.error='';}
+  try{this.bxDiagnostics??=BxRestoration.createDiagnostics();this.bxEngine=new BxRestoration.Engine(this.gl,BxShaders,{diagnostics:this.bxDiagnostics,settings:{...settings}});this.bxRender=this.bxEngine;activeEngine=this.bxEngine;activePlayer=this;status.mode='ready';status.error='';}
   catch(error){status.mode='error';status.error=String(error.message||error);console.warn('[Bx Restoration]',error);}
   finally{this.gl.bindVertexArray(null);this.gl.activeTexture(this.gl.TEXTURE0);this.gl.bindTexture(this.gl.TEXTURE_2D,this.bxOriginalTexture);this.gl.useProgram(this.program);}
   this.bxLastFrame=null;this.bxLastSettings='';this.bxTimes=[];startTiming(this);
@@ -417,21 +408,9 @@
    this.$canvas.addEventListener('webglcontextlost',lost);this.$canvas.addEventListener('webglcontextrestored',restored);
   }
  };
- // Settings for one frame: native processing mode, compression-adaptive strengths and the output
- // resolved from the on-screen size. Also sizes the canvas (which restarts the pacer).
- // Sharpness comes from this panel, shared by the treatment and the CAS-only reference; the native processing
- // and its mode come from the Better xCloud menu when there is one.
- function nativeSettings(s){
-  if(typeof getStreamPref==='function'){
-   const processing=getStreamPref('video.processing'),mode=getStreamPref('video.processing.mode');
-   if(['cas','usm'].includes(processing))s.processing=processing;
-   if(['quality','performance'].includes(mode))s.processingMode=mode;
-  }
-  return s;
- }
  // Settings, output size and renderer for one frame; resizes the canvas and restarts cadence on new conditions.
  function frameSettings(player,w,h){
-  const renderSettings=nativeSettings({...settings});
+  const renderSettings={...settings};
   // Compression-adaptive strengths (QP level from the telemetry; neutral until it is known).
   if(settings.adaptive&&settings.mode==='filtered'&&status.adaptive){const k=status.adaptive.scales;
    renderSettings.cleanup=Math.min(1,settings.cleanup*k.cleanup);renderSettings.deband=Math.min(1,settings.deband*k.deband);renderSettings.detail=Math.min(1,settings.detail*k.detail);}
@@ -550,7 +529,7 @@
   if(tm){if(d.frames===1)clearOrigin(player);tm.arrivalNetwork=network;origin(player,tm,ms,arrival,at,1);}
   // Nothing is shown while the page is hidden (no rAF): close frames without processing them.
   if(document.hidden||tm?.pacer&&tm.lastTick!=null&&performance.now()-tm.lastTick>250)return;
-  // Better xCloud's FPS limit, on capture time (frames may arrive bunched); same rule as shouldDraw.
+  // The player's FPS limit (setTargetFps), on capture time (frames may arrive bunched); same rule as shouldDraw.
   const fps=player.targetFps;
   if(fps<=0)return;
   if(fps<60){const interval=1000/fps;
@@ -651,5 +630,4 @@
   if(this.bxListeners){const {reset,lost,restored}=this.bxListeners;for(const name of ['seeking','pause','emptied'])this.$video.removeEventListener(name,reset);this.$canvas.removeEventListener('webglcontextlost',lost);this.$canvas.removeEventListener('webglcontextrestored',restored);this.bxListeners=null;}
   status.mode='waiting';status.lastFrame=0;status.neural='off';api.diagnostic=false;destroy.call(this);
  };
- api.mountControls=parent=>api.panel?.mount(parent);
 })();

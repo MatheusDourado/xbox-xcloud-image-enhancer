@@ -11,10 +11,8 @@
       "Bash(git clean -fdx *)",
       "Bash(rm -rf *)",
       "Bash(rm -fr *)",
-      "Edit(/better-xcloud-image-filter.user.js)",
-      "Edit(/xcloud-image-filter-play.user.js)",
-      "Edit(/output/restoration.bundle.js)",
-      "Edit(/script.js)"
+      "Edit(/xcloud-enhanced.user.js)",
+      "Edit(/output/restoration.bundle.js)"
     ],
     "ask": [
       "Bash(git push origin v*)",
