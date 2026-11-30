@@ -23,3 +23,13 @@ test('the built script sends www.xbox.com/play to play.xbox.com',()=>{const repl
  const context={window,location:window.location,history:window.history,console};
  vm.createContext(context);vm.runInContext(source(),context);
  assert.deepEqual(replaced,['https://play.xbox.com/']);assert.equal(context.window.BxImageFilter,undefined);});
+
+// Check the notices in the file distributed to Tampermonkey and Android.
+test('userscript preserves the complete Better xCloud license and shader notices',()=>{
+ const script=source().replace(/\s+/g,' ');
+ const license=fs.readFileSync('LICENSE','utf8').trim().replace(/\s+/g,' ');
+ assert.equal(script.split(license).length-1,1,'expected exactly one complete LICENSE');
+ assert.ok(script.includes('Copyright (c) 2023 redphx'));
+ assert.ok(script.includes('Copyright (c) 2021 Advanced Micro Devices, Inc.'));
+ assert.ok(script.includes('Copyright (c) 2025, Qualcomm Innovation Center, Inc.'));
+});
