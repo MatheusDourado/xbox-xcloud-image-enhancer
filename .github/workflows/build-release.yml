@@ -22,6 +22,10 @@ on:
         description: 'Commit da tag (vazio = commit deste build)'
         required: false
         default: ''
+      substituir_assets:
+        description: 'Permitir substituir anexos de mesmo nome na release'
+        type: boolean
+        default: false
       apk:
         description: 'Anexar o APK Android à release'
         type: boolean
@@ -35,6 +39,24 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - &conferir_commit
+        name: Conferir o commit da publicação manual
+        if: github.event_name == 'workflow_dispatch' && (inputs.tag != '' || startsWith(github.ref, 'refs/tags/v'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          TARGET: ${{ inputs.target || github.sha }}
+        run: |
+          git check-ref-format "refs/tags/$TAG"
+          if [[ "$TARGET" != "$GITHUB_SHA" ]]; then
+            target_ref=$(jq -rn --arg ref "$TARGET" '$ref | @uri')
+            target_sha=$(gh api "repos/{owner}/{repo}/commits/$target_ref" --jq .sha)
+            [[ "$target_sha" == "$GITHUB_SHA" ]] || { echo "::error::O alvo difere do commit do checkout."; exit 1; }
+          fi
+          # Prefer the peeled commit for annotated tags regardless of response order.
+          refs=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          tag_sha=$(awk -v ref="refs/tags/$TAG" '$2 == ref {tag=$1} $2 == ref "^{}" {peeled=$1} END {print peeled ? peeled : tag}' <<< "$refs")
+          [[ -z "$tag_sha" || "$tag_sha" == "$GITHUB_SHA" ]] || { echo "::error::A tag aponta para outro commit."; exit 1; }
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -90,13 +112,15 @@ jobs:
           path: |
             xcloud-enhanced.user.js
             android/dist/*.apk
+      # Recheck remote refs after the build, immediately before publication.
+      - *conferir_commit
       - name: Publicar release
         if: (github.event_name == 'workflow_dispatch' && inputs.tag != '') || startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
           NOTES: ${{ inputs.notes }}
-          TARGET: ${{ inputs.target || github.sha }}
+          SUBSTITUIR: ${{ github.event_name == 'push' || inputs.substituir_assets }}
           APK: ${{ github.event_name == 'push' || inputs.apk }}
         run: |
           # Tag sem notas informadas: docs/release-<tag sem sufixo>.md (v9.8.0-beta.2 -> docs/release-v9.8.0.md).
@@ -113,9 +137,20 @@ jobs:
             FILES+=("$APK_FILE")
           fi
           PRE=(); case "$TAG" in *-*) PRE=(--prerelease);; esac
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${FILES[@]}" --clobber
+          if assets=$(gh release view --json assets --jq '.assets[].name' -- "$TAG"); then
+            flags=()
+            if [[ "$SUBSTITUIR" == true ]]; then
+              flags+=(--clobber)
+            else
+              for file in "${FILES[@]}"; do
+                if grep -Fxq -- "${file##*/}" <<< "$assets"; then
+                  echo "::error::O anexo ${file##*/} já existe. Para substituí-lo, marque substituir_assets."
+                  exit 1
+                fi
+              done
+            fi
+            gh release upload "${flags[@]}" -- "$TAG" "${FILES[@]}"
           else
-            gh release create "$TAG" "${FILES[@]}" "${PRE[@]}" \
-              --target "$TARGET" --title "$TITLE" --notes-file /tmp/notes.md
+            gh release create "${PRE[@]}" \
+              --target "$GITHUB_SHA" --title "$TITLE" --notes-file /tmp/notes.md -- "$TAG" "${FILES[@]}"
           fi
