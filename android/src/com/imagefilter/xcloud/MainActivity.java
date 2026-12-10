@@ -48,7 +48,7 @@ public class MainActivity extends Activity {
     // Page the bridge serves; file and clipboard calls are refused for any other site.
     private volatile String currentUrl = "";
 
-    /** Sets up the WebView (Chrome user agent, bridge, document-start scripts of both sites) and loads the start page. */
+    /** Sets up the WebView before the first navigation so the beta's TV profile reaches the catalog. */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -74,8 +74,9 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setOffscreenPreRaster(true);
-        // xCloud treats the WebView token ("; wv") as an unsupported browser: present as Chrome.
-        settings.setUserAgentString(settings.getUserAgentString().replace("; wv", "").replace("Version/4.0 ", ""));
+        // Samsung's 2026 TV browser profile lets the beta test catalog selection from the first request.
+        settings.setUserAgentString("Mozilla/5.0 (SMART-TV; Linux; Tizen 10.0) AppleWebKit/537.36 "
+                + "(KHTML, like Gecko) SamsungBrowser/9.0 Chrome/130.0.6723.116 TV Safari/537.36");
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
