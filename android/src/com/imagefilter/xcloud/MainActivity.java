@@ -74,9 +74,9 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setOffscreenPreRaster(true);
-        // Samsung's 2026 TV browser profile lets the beta test catalog selection from the first request.
-        settings.setUserAgentString("Mozilla/5.0 (SMART-TV; Linux; Tizen 10.0) AppleWebKit/537.36 "
-                + "(KHTML, like Gecko) SamsungBrowser/9.0 Chrome/130.0.6723.116 TV Safari/537.36");
+        // Samsung's TV WebView profile opens the catalog where the standalone browser profile triggers an update prompt.
+        settings.setUserAgentString("Mozilla/5.0 (SMART-TV; LINUX; Tizen 10.0) AppleWebKit/537.36 "
+                + "(KHTML, like Gecko) 130.0.6723.116/10.0 TV Safari/537.36");
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
