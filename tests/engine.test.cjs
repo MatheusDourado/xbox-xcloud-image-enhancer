@@ -234,14 +234,16 @@ test('max pacer keeps the rhythm after a single late frame',()=>{const a=api();
   // The display stays a refresh later for 10 s, then the wait is back to what it was.
   const waits=shown.filter(e=>e.t>at+12000).map(e=>e.wait);assert.ok(Math.max(...waits)<40,`own ${own} seed ${seed}: wait ${Math.max(...waits)}`);}
 });
-test('max pacer holds a steady 30 FPS under a bad network',()=>{const a=api(),ms=300000;
+test('max pacer holds a steady 30 FPS under a bad network',()=>{const a=api(),ms=300000,total={at60:0,own:0};
  for(const hz of [59.94,60,60.06])for(let seed=1;seed<=3;seed++){const p=a.createPacer('max'),shown=pace(p,network(seed,{...BAD,ms}),{hz,ms}),x=shown.filter(e=>e.t>5000);
   const hitches=gaps(shown).filter(n=>n>2).length/(ms-5000)*60000,wait=x.reduce((n,e)=>n+e.wait,0)/x.length;
   // Spikes this often keep the display a refresh later: about 50 ms of wait, against 12 to 28 in a calm network.
-  assert.ok(hitches<=8,`${hz} Hz seed ${seed}: ${hitches} hitches a minute`);assert.ok(wait<=52,`${hz} Hz seed ${seed}: waits ${wait} ms`);assert.equal(p.dropped,0);}
+  if(hz===60)total.at60+=hitches/3;assert.ok(hitches<=8,`${hz} Hz seed ${seed}: ${hitches} hitches a minute`);assert.ok(wait<=52,`${hz} Hz seed ${seed}: waits ${wait} ms`);assert.equal(p.dropped,0);}
  // The same network with the jitter inside the reference: a little worse, never the 11.0.1 (about 100 a minute).
  for(let seed=1;seed<=3;seed++){const p=a.createPacer('max'),shown=pace(p,network(seed,{...BAD,ms,own:true}),{ms}),hitches=gaps(shown).filter(n=>n>2).length/(ms-5000)*60000;
-  assert.ok(hitches<=16,`own clock seed ${seed}: ${hitches} hitches a minute`);assert.ok(p.dropped<=1);}
+  total.own+=hitches/3;assert.ok(hitches<=10,`own clock seed ${seed}: ${hitches} hitches a minute`);assert.ok(p.dropped<=1);}
+ // Taking a refresh back too soon after a late frame costs 1.5 (RTP) and 3 (own clock) hitches a minute more.
+ assert.ok(total.at60<=3.7,`${total.at60} hitches a minute at 60 Hz`);assert.ok(total.own<=9,`${total.own} with its own clock`);
 });
 test('max pacer stays one refresh later while spikes repeat, and comes back once they stop',()=>{const a=api(),until=300000;
  // A 45 ms spike every 3 s for 5 min, then a calm minute. Hurrying back after each one broke the rhythm twice per spike (17 hitches a minute).
