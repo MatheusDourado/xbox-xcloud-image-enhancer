@@ -192,7 +192,7 @@ test('pacer drops the oldest frames when the queue overflows and RTP clock unwra
  const clock=a.createRtpClock();assert.equal(clock(0xFFFFFF00),0);assert.ok(Math.abs(clock(0x00000200)-(0x300/90))<1e-9);assert.equal(clock(NaN),null);
  assert.equal(a.defaults.fluidity,'off');assert.equal(a.normalize({fluidity:'max'}).fluidity,'max');assert.equal(a.normalize({fluidity:'x'}).fluidity,'off');
 });
-test('max pacer locks to 30 FPS despite missing frames and its delay shrinks after a burst',()=>{
+test('max pacer locks to 30 FPS despite missing frames and a burst does not change its delay',()=>{
  // Field export (Poco F7): server 34.0 ± 4.7 ms = 30 FPS with 2% of frames missing. A mean cadence of
  // 34 ms drifted the grid until the delay hit its cap and frames were dropped.
  const a=api();let seed=5;const rnd=()=>(seed=(seed*1103515245+12345)%2147483648)/2147483648;
@@ -202,9 +202,96 @@ test('max pacer locks to 30 FPS despite missing frames and its delay shrinks aft
  for(let t=0;t<31000;t+=1000/120){while(i<frames.length&&frames[i].arrival<=t){p.add({slot:'s',arrival:t,rtp:frames[i].rtp});i++;}const f=p.tick(t+1);if(f)shown.push([t+1,t+1-f.arrival]);}
  assert.equal(p.cadenceMs,1000/30);assert.equal(p.dropped,0);
  const mean=(from,to)=>{const d=shown.filter(([t])=>t>=from&&t<to).map(e=>e[1]);return d.reduce((x,y)=>x+y,0)/d.length;};
- assert.ok(mean(11500,13500)>mean(25000,30000)+10&&mean(25000,30000)<12,`delay ${mean(11500,13500)} -> ${mean(25000,30000)} ms`);
+ assert.ok(mean(11500,13500)<30&&mean(25000,30000)<30,`delay ${mean(11500,13500)} -> ${mean(25000,30000)} ms`);
  // Calm stream: frames keep whole 30 FPS periods (a missing frame is held for two), none shown early.
  const late=shown.filter(([t])=>t>20000).map(e=>e[0]);for(let k=1;k<late.length;k++)assert.ok(late[k]-late[k-1]>30,'interval '+(late[k]-late[k-1]));
+});
+// v11.0.2: the Máxima keeps a fixed slack and its rhythm. Seeded network generator (server jitter srv, half-normal transit
+// jitter sigma, spikes [per minute, from, to] in ms, share of missing frames, route shift); own: the frame time IS the arrival
+// (a browser without the RTP time in its frames), so the jitter sits inside the pacer's reference.
+function network(seed,{fps=30,srv=1,sigma=3,spikes=[],ms=60000,miss=0,rate=()=>fps,shift=()=>0,own=false}={}){
+ const r=()=>{seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;},g=()=>Math.sqrt(-2*Math.log(1-r()))*Math.cos(2*Math.PI*r());
+ const out=[];let t=0,rtp=-1,arrival=0;
+ while(t<ms){const f=rate(t);t+=1000/f;if(r()<miss)continue;rtp=Math.max(rtp+1,t+g()*srv);let transit=20+shift(t)+Math.abs(g())*sigma;for(const [perMin,lo,hi] of spikes)if(r()<perMin/60/f)transit+=lo+r()*(hi-lo);
+  arrival=Math.max(arrival+.5,rtp+transit);out.push({rtp:own?arrival:rtp,arrival});}
+ return out;}
+// Feeds those frames to a pacer on a display of hz, its ticks up to jitter ms late. skip(t, k): refresh k without a tick; frames are
+// lost meanwhile when lose (hidden page) and queued otherwise (slow rAF). One row per frame shown: refresh, time and wait.
+function pace(p,frames,{hz=60,ms=60000,jitter=2,skip=()=>false,lose=false}={}){const V=1000/hz,shown=[];let i=0;
+ for(let k=0;k*V<ms;k++){const t=k*V+k*7919%101/101*jitter,off=skip(k*V,k);if(off&&!lose)continue;
+  for(;i<frames.length&&frames[i].arrival<=t;i++)if(!off)p.add({slot:'s',arrival:frames[i].arrival,rtp:frames[i].rtp,clock:'frame'});
+  const f=off?null:p.tick(t);if(f)shown.push({k,t:k*V,wait:t-f.arrival,p:f.p});}
+ return shown;}
+// Refreshes between consecutive frames shown in [from, to).
+const gaps=(shown,from=5000,to=Infinity)=>{const x=shown.filter(e=>e.t>=from&&e.t<to);return x.slice(1).map((e,i)=>e.k-x[i].k);};
+const BAD={srv:6,sigma:5,spikes:[[10,15,60]]};
+test('max pacer keeps the rhythm after a single late frame',()=>{const a=api();
+ for(const own of [false,true])for(let seed=1;seed<=5;seed++){const frames=network(seed,{ms:30000,srv:1,sigma:2,own}),late=frames[400],at=late.arrival;
+  late.arrival+=45;for(let i=401;i<frames.length;i++)frames[i].arrival=Math.max(frames[i].arrival,frames[i-1].arrival+.5);if(own)for(const f of frames)f.rtp=f.arrival;
+  const shown=pace(a.createPacer('max'),frames,{ms:30000}),off=gaps(shown,at-200).filter(n=>n!==2);
+  // The late frame's own interval, then at most two short ones that give the time back.
+  assert.ok(off.length<=3&&off.slice(1).every(n=>n===1),`own ${own} seed ${seed}: ${off} refreshes`);
+  // The frames after the late one go back to their own slots: the wait does not stay a period up.
+  const waits=shown.filter(e=>e.t>at+1000&&e.t<at+5000).map(e=>e.wait);assert.ok(Math.max(...waits)<50,`own ${own} seed ${seed}: wait ${Math.max(...waits)}`);}
+});
+test('max pacer holds a steady 30 FPS under a bad network',()=>{const a=api(),ms=300000;
+ for(const hz of [59.94,60,60.06])for(let seed=1;seed<=3;seed++){const p=a.createPacer('max'),shown=pace(p,network(seed,{...BAD,ms}),{hz,ms}),x=shown.filter(e=>e.t>5000);
+  const hitches=gaps(shown).filter(n=>n>2).length/(ms-5000)*60000,wait=x.reduce((n,e)=>n+e.wait,0)/x.length;
+  assert.ok(hitches<=12,`${hz} Hz seed ${seed}: ${hitches} hitches a minute`);assert.ok(wait<=45,`${hz} Hz seed ${seed}: waits ${wait} ms`);assert.equal(p.dropped,0);}
+ // The same network with the jitter inside the reference: a little worse, never the 11.0.1 (about 100 a minute).
+ for(let seed=1;seed<=3;seed++){const p=a.createPacer('max'),shown=pace(p,network(seed,{...BAD,ms,own:true}),{ms}),hitches=gaps(shown).filter(n=>n>2).length/(ms-5000)*60000;
+  assert.ok(hitches<=16,`own clock seed ${seed}: ${hitches} hitches a minute`);assert.ok(p.dropped<=1);}
+});
+test('max pacer follows a game going from 60 to 30 FPS and back within 2 s',()=>{const a=api();
+ for(const own of [false,true])for(let seed=1;seed<=8;seed++){const p=a.createPacer('max'),shown=pace(p,network(seed,{own,rate:t=>t<20000||t>40000?60:30}),{hz:59.95});
+  for(const [at,n] of [[20000,2],[40000,1]]){const around=gaps(shown,at-500,at+3000),after=gaps(shown,at+2000,at+8000);
+   assert.ok(Math.max(...around)<=4,`own ${own} seed ${seed} at ${at}: ${Math.max(...around)} refreshes`);
+   assert.ok(after.filter(k=>k!==n).length<=1,`own ${own} seed ${seed} at ${at}: ${after}`);}
+  assert.ok(p.dropped<=4,`own ${own} seed ${seed}: dropped ${p.dropped}`);}
+});
+test('max pacer recovers within 2 s from a hidden page and from a slow rAF, with no old frame left on screen',()=>{const a=api();
+ for(const [name,skip,lose] of [['hidden 5 s',t=>t>20000&&t<25000,true],['hidden 0.6 s',t=>t>20000&&t<20600,true],['rAF at 2 per second',(t,k)=>t>20000&&t<25000&&k%30>0,false],['rAF at 1 per second',(t,k)=>t>20000&&t<25000&&k%60>0,false]])
+  for(let seed=1;seed<=4;seed++){const shown=pace(a.createPacer('max'),network(seed),{skip,lose}),back=lose&&name==='hidden 0.6 s'?20600:25000;
+   const old=shown.filter(e=>e.t>back+100&&e.wait>100);assert.equal(old.length,0,`${name} seed ${seed}: a frame ${old[0]?.wait} ms old`);
+   const after=gaps(shown,back+2000).filter(n=>n!==2);assert.ok(after.length<=1,`${name} seed ${seed}: ${after}`);}
+});
+test('max pacer alternates between the two nearest refresh counts when the cadence does not fit the display',()=>{const a=api();
+ for(const [hz,fps,near] of [[75,30,[2,3]],[90,30,[3]],[120,30,[4]],[120,60,[2]],[60,24,[2,3]],[60,25,[2,3]]])for(let seed=1;seed<=3;seed++){
+  const p=a.createPacer('max'),shown=pace(p,network(seed,{fps}),{hz}),off=gaps(shown).filter(n=>!near.includes(n));
+  assert.ok(off.length<=5,`${fps} FPS at ${hz} Hz seed ${seed}: ${off.length} of ${shown.length} off`);assert.equal(p.dropped,0);
+  assert.ok(Math.abs(p.cadenceMs-1000/fps)<.5,`${fps} FPS reads ${p.cadenceMs} ms`);}
+});
+test('max pacer settles within 1 s after a lasting change of transit',()=>{const a=api();
+ for(let seed=1;seed<=5;seed++){const shown=pace(a.createPacer('max'),network(seed,{shift:t=>t>20000&&t<40000?60:0}));
+  for(const at of [20000,40000]){const x=shown.filter(e=>e.t>at+1000&&e.t<at+10000),wait=x.reduce((n,e)=>n+e.wait,0)/x.length;
+   assert.ok(wait>5&&wait<50,`seed ${seed} at ${at}: waits ${wait} ms`);assert.ok(gaps(shown,at+1000,at+10000).filter(n=>n!==2).length<=2,`seed ${seed} at ${at}: rhythm`);}}
+});
+test('max pacer gives back the slot a late frame jumped when its clock is the arrival itself',()=>{const a=api();
+ // Every frame 20 ms after its slot; one 45 ms later, which reads as two periods. The next ones must keep their own times.
+ const run=late=>{const p=a.createPacer('max'),frames=Array.from({length:300},(_,n)=>{const arrival=n*1000/30+20+(n===200?late:0);return {slot:n,arrival,rtp:arrival,clock:'frame'};});
+  frames[201].arrival=frames[201].rtp=Math.max(frames[201].arrival,frames[200].arrival+.5);for(const f of frames){p.add(f);p.tick(f.arrival);}return frames;};
+ const calm=run(0),late=run(45);for(let n=202;n<230;n++)assert.ok(Math.abs(late[n].p-calm[n].p)<6,`frame ${n} scheduled ${late[n].p-calm[n].p} ms away from its time`);
+});
+test('max pacer reads the new cadence as soon as most recent intervals belong to it',()=>{const a=api(),p=a.createPacer('max');let t=0;
+ const feed=(ms,until)=>{for(let n=1;n<=60;n++){t+=ms;p.add({slot:'s',arrival:t+20,rtp:t,clock:'frame'});p.tick(t+20);if(Math.abs(p.cadenceMs-until)<1e-9)return n;}return Infinity;};
+ for(let n=0;n<60;n++)feed(1000/60,NaN);assert.equal(p.cadenceMs,1000/60);
+ const down=feed(1000/30,1000/30);assert.ok(down<=16,`60 to 30 FPS took ${down} frames`);for(let n=0;n<2;n++)feed(1000/30,NaN);
+ const up=feed(1000/60,1000/60);assert.ok(up<=16,`30 to 60 FPS took ${up} frames`);
+});
+test('max pacer drops the wait of a stall as soon as the network drains it',()=>{const a=api();
+ // Shape of a real Wi-Fi stall: half a second late for a second, then the backlog arrives every 10 ms.
+ const frames=[];let arrival=0;for(let n=0;n<900;n++){const rtp=n*1000/30;arrival=Math.max(arrival+10,rtp+(n>=300&&n<330?520:20));frames.push({rtp,arrival});}
+ const p=a.createPacer('max'),shown=pace(p,frames,{ms:29000}),planned=shown.filter(e=>e.t>10000).map(e=>e.p-(e.t-e.wait));
+ assert.ok(Math.max(...planned)<=2*1000/30+1,`a frame was scheduled ${Math.max(...planned)} ms after it arrived`);
+ const after=shown.filter(e=>e.t>12500).map(e=>e.wait);assert.ok(Math.max(...after)<60,`waits ${Math.max(...after)} ms after the stall`);
+});
+test('setMode keeps queued frames',()=>{const a=api(),V=1000/60;
+ for(const [from,to] of [['balanced','max'],['max','balanced']])for(const late of [0,500]){const p=a.createPacer(from);let n=0,t=0,clock=0;
+  for(;n<60;n++){clock=n*1000/30;for(;t<clock;t+=V)p.tick(t);p.add({slot:n,arrival:clock,rtp:clock,clock:'frame'});}
+  while(p.queued)p.tick(t+=V);for(let i=0;i<3;i++)p.add({slot:'q'+i,arrival:t+i,rtp:t+i*8,clock:'frame'});
+  p.setMode(to);assert.equal(p.mode,to);assert.equal(p.queued,3);
+  const seen=[];for(t+=late;seen.length<3&&t<1e4;t+=V){const f=p.tick(t);if(f)seen.push(f.slot);}
+  assert.deepEqual(seen,['q0','q1','q2'],`${from} to ${to}, ${late} ms late`);assert.equal(p.dropped,0);}
 });
 test('stream summary reports bitrate, loss and mean QP between two snapshots',()=>{
  const a=api(),prev={timestamp:1000,bytesReceived:0,packetsLost:5,packetsReceived:1000,qpSum:0,framesDecoded:0,framesDropped:1,freezeCount:0};

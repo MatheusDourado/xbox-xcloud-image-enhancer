@@ -342,7 +342,8 @@
   // the moment they arrive, delayed like a jitter buffer by the recent network transit.
   // balanced: the clock is the server capture time (RTP), keeping the game's own cadence; max: an
   // ideal 30/60 FPS grid that follows the capture clock's drift but not its jitter, also evening out
-  // an irregular game/server cadence. Without RTP times, both use the grid on arrival times.
+  // an irregular game/server cadence, plus a fixed slack and frames held for whole display refreshes
+  // (docs/superpowers/specs/2026-12-28-ritmo-constante-design.md). Without RTP times, both use the grid on arrival times.
   // Fluidez Auto: Equilibrada while the server cadence is steady, Máxima while it is irregular. Same limits as the panel's
   // server grade: deviation of the server interval above 18% of its mean for 2 s switches to Máxima; at or below 8% for
   // 10 s switches back. The server clock does not depend on the pacer, so the switch cannot feed itself.
@@ -354,46 +355,84 @@
       since??=now;
       if(now-since>=(mode==='balanced'?up:down)){mode=mode==='balanced'?'max':'balanced';since=null;}
       return mode;}};}
-  // Fluidez frame pacer (balanced or max): add() queues frames, tick(now) returns the one to show.
-  function createPacer(mode='balanced',{minDelay=3,lead=4,maxQueue=2}={}){
-    const queue=[],deltas=[],transits=[];let lastP=null,lastRef=null,clock=null,grid=null,offset=null,cadence=null,dropped=0,extra=null;
+  // Middle value of a list.
+  const median=list=>[...list].sort((a,b)=>a-b)[list.length>>1];
+  // Whole periods in an interval of v periods: one unless it is over .7 off, so jitter neither skips a slot nor repeats one,
+  // and 0 for the frame right behind a late one, which gives back the slot the late one jumped.
+  const periods=v=>Math.abs(v-1)<.7?1:Math.round(v);
+  // Mean period of a list of intervals: their sum over the whole periods they span, so jitter cancels out between neighbours
+  // and a missing frame counts as two periods instead of stretching the mean.
+  function meanPeriod(list){const m=median(list);return list.reduce((a,b)=>a+b,0)/list.reduce((a,b)=>a+periods(b/m),0);}
+  // Fluidez frame pacer (balanced or max): add() queues frames, tick(now) returns the one to show. hold: the slack of max (ms).
+  function createPacer(mode='balanced',{minDelay=3,lead=4,maxQueue=2,hold=17}={}){
+    const queue=[],deltas=[],transits=[],ticks=[];let lastP=null,lastRef=null,clock=null,grid=null,offset=null,cadence=null,dropped=0,extra=null,lastTick=null,lastShown=null;
+    // Forgets the grid and the wait (new clock, new cadence or new mode); lastP keeps the display order.
+    function restart(){grid=offset=null;transits.length=0;}
     // Cadence: median of recent intervals, so missing source frames (a 2x interval) do not stretch it,
     // snapped to exact 30/60 FPS when close. A mean of 34 ms (30 FPS, 2% missing) drifted the grid.
     function updateCadence(d){if(d>2&&d<200){deltas.push(d);if(deltas.length>30)deltas.shift();}
-      if(deltas.length>=5){const m=[...deltas].sort((a,b)=>a-b)[deltas.length>>1];cadence=Math.abs(m-1000/30)<2?1000/30:Math.abs(m-1000/60)<1?1000/60:m;}}
+      if(deltas.length>=5&&mode==='max'){
+        // An irregular server takes the median away from 30 FPS: max uses the mean period, 30/60 exact within 10%.
+        const read=()=>{const m=meanPeriod(deltas);return [1000/30,1000/60].find(k=>Math.abs(m-k)<k*.1)??m;};let next=read();
+        // The game changed rate (menu and match): only the newest intervals belong to the new one.
+        if(cadence&&Math.abs(next-cadence)>cadence*.2){deltas.splice(0,deltas.length-10);next=read();restart();}
+        cadence=next;
+      }else if(deltas.length>=5){const m=[...deltas].sort((a,b)=>a-b)[deltas.length>>1];cadence=Math.abs(m-1000/30)<2?1000/30:Math.abs(m-1000/60)<1?1000/60:m;}}
     // Sets f.p, the frame's display time, from its clock (RTP, frame or arrival) plus the transit delay.
     function schedule(f){
       // Clocks: 'rtp' (rVFC RTP times, from 0), 'frame' (VideoFrame times, monotonic since boot) or
       // 'arrival'. A change of clock, or a jump of more than a second (stall, RTP restart), restarts the
       // clock-relative state; lastP keeps the display order.
       const kind=f.rtp==null?'arrival':f.clock||'rtp',ref=f.rtp??f.arrival;
-      if(kind!==clock||lastRef!==null&&(ref<lastRef||ref-lastRef>1000)){clock=kind;lastRef=grid=offset=null;transits.length=0;}
+      if(kind!==clock||lastRef!==null&&(ref<lastRef||ref-lastRef>1000)){clock=kind;lastRef=null;restart();}
       const interval=lastRef===null?null:ref-lastRef;if(interval!==null)updateCadence(interval);lastRef=ref;
       let base=null,p;
       if(mode==='balanced'&&kind!=='arrival')base=ref;
       else if(cadence){
         // Whole periods since the last slot: a missing source frame holds the previous one for exactly
         // two. Following the clock by 5% per frame absorbs drift and filters jitter.
-        const next=grid===null?ref:grid+cadence*Math.max(1,Math.round((ref-grid)/cadence));
+        const n=(ref-grid)/cadence,next=grid===null?ref:grid+cadence*(mode==='max'?periods(n):Math.max(1,Math.round(n)));
         base=grid=next+.05*(ref-next);
       }
-      if(base!==null){
-        // Like a jitter buffer: delay = recent transit (arrival - clock) + margin, its 95th percentile
-        // (balanced) or the latest of the last 3 s (max: no frame misses its slot). It rises at once
+      if(base!==null){transits.push(f.arrival-base);if(transits.length>90)transits.shift();}
+      if(base!==null&&mode==='max'){
+        // The usual transit (median of 3 s) plus a fixed slack, moving 0.25 ms per frame at most: a late frame is shown as it
+        // arrives and changes nothing for the next ones. When the last 15 transits say the usual one changed for good (a new
+        // network route), the wait follows at once.
+        const target=median(transits)+hold,recent=median(transits.slice(-15))+hold;
+        if(offset===null||transits.length<15)offset=target;
+        else if(Math.abs(recent-offset)>cadence/2){offset=recent;transits.splice(0,transits.length-15);}
+        else offset+=Math.max(-.25,Math.min(.25,target-offset));
+        p=base+offset;
+        // Over two periods ahead does not fit the queue: the wait is left over from a stall the network has already drained.
+        // It starts again from this frame, and the frames queued before it come forward too.
+        if(p-f.arrival>2*cadence){transits.splice(0,transits.length-1);offset=f.arrival-base+hold;lastP=p=base+offset;for(const q of queue)if(q.p>p)q.p=p;}
+      }else if(base!==null){
+        // Like a jitter buffer: delay = the 95th percentile of the recent transit (arrival - clock) + margin. It rises at once
         // (a later slot only shows the frame late) and falls 0.25 ms per frame once late frames leave
         // the window, so the slots stay steady instead of following each sample.
-        transits.push(f.arrival-base);if(transits.length>90)transits.shift();
-        const sorted=[...transits].sort((a,b)=>a-b),target=sorted[Math.min(sorted.length-1,Math.floor(sorted.length*(mode==='max'?1:.95)))]+minDelay;
+        const sorted=[...transits].sort((a,b)=>a-b),target=sorted[Math.min(sorted.length-1,Math.floor(sorted.length*.95))]+minDelay;
         offset=offset===null||target>offset?target:Math.max(target,offset-.25);p=base+offset;
       }else p=f.arrival+minDelay;
       if(p<f.arrival)p=f.arrival;
       // Never let the schedule fall behind real time by more than about a frame and a half.
-      if(cadence&&p-f.arrival>cadence*1.5)p=f.arrival+minDelay;
+      if(mode!=='max'&&cadence&&p-f.arrival>cadence*1.5)p=f.arrival+minDelay;
       if(lastP!==null&&p<lastP)p=lastP;
       f.p=p;lastP=p;
     }
+    // Max: whether f, the oldest frame queued, goes on this display refresh. When the cadence is a whole number of refreshes
+    // each frame stays exactly that many, unless it is over .8 refresh away from its time: a time next to the edge of a
+    // refresh then does not turn 1 ms of jitter into a whole refresh. Otherwise (30 FPS at 75 Hz) the nearest refresh.
+    function due(f,now){
+      const early=f.p-now,refresh=ticks.length>=10?meanPeriod(ticks):null,ratio=refresh&&cadence?cadence/refresh:0,whole=Math.round(ratio);
+      if(!whole)return early<=lead;
+      if(lastShown===null||Math.abs(ratio-whole)>.1)return early<=refresh/2;
+      return Math.round((now-lastShown)/refresh)>=whole?early<=.8*refresh:early<-.8*refresh;
+    }
     return {
-      mode,
+      get mode(){return mode;},
+      // Changes the mode on the fly: the frames queued keep their times and are all shown; the next ones start a new grid and wait.
+      setMode(next){mode=next;restart();for(const f of queue)f.keep=true;},
       // Frames in the queue; the other getters: queue copy, dropped count, smoothed extra delay and cadence (ms).
       get queued(){return queue.length;},get pending(){return queue.slice();},get dropped(){return dropped;},get extraDelayMs(){return extra;},get cadenceMs(){return cadence;},
       // Queues a frame; past maxQueue+1 the oldest are dropped and counted.
@@ -402,20 +441,22 @@
       attach(rtp){for(let i=queue.length-1;i>=0;i--)if(queue[i].rtp==null&&queue[i].p==null){queue[i].rtp=rtp;return true;}return false;},
       // Returns the frame to show at this display refresh (or null to keep the current one).
       tick(now){
+        const since=lastTick===null?0:now-lastTick;lastTick=now;if(since>2&&since<50){ticks.push(since);if(ticks.length>30)ticks.shift();}
         for(const f of queue)if(f.p==null)schedule(f);
-        let pick=-1;for(let i=0;i<queue.length;i++)if(queue[i].p<=now+lead)pick=i;
+        let pick=-1;if(mode==='max')pick=queue.length&&due(queue[0],now)?0:-1;
+        else for(let i=0;i<queue.length;i++)if(queue[i].p<=now+lead)pick=i;
         if(pick<0)return null;
         // Several due at this refresh (captured closer together than a refresh, or after a stall): the newest
         // waits for the next refresh instead of replacing the one before it. Dropping that one also left a
         // hole right after it (Poco F7 at 60 Hz: 8.9% of the frames dropped, display p95 33 ms).
-        if(pick>0)pick--;
+        if(pick>0)pick=queue[0].keep?0:pick-1;
         if(pick>0)dropped+=pick;
-        const f=queue.splice(0,pick+1).pop();f.shown=now;
+        const f=queue.splice(0,pick+1).pop();f.shown=lastShown=now;
         const delay=now-f.arrival;extra=extra===null?delay:extra*.9+delay*.1;
         return f;
       },
       // Empties the queue and forgets cadence, clocks, delays and the drop count.
-      reset(){queue.length=0;deltas.length=0;transits.length=0;lastP=lastRef=clock=grid=offset=cadence=extra=null;dropped=0;}
+      reset(){queue.length=deltas.length=ticks.length=0;restart();lastP=lastRef=clock=cadence=extra=lastTick=lastShown=null;dropped=0;}
     };
   }
   // Stream quality between two inbound-rtp video snapshots (getStats, ms timestamps): received bitrate,
