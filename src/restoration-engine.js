@@ -579,9 +579,10 @@
     startProgram(fragment){const gl=this.gl,program=gl.createProgram(),objects=[];
       for(const [kind,code]of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){const s=gl.createShader(kind);objects.push(s);gl.shaderSource(s,code);gl.compileShader(s);gl.attachShader(program,s);}
       gl.linkProgram(program);return {program,objects};}
-    // Second half: checks the link (throws the shader or program log and deletes it) and frees the shaders.
+    // Second half: checks the link (throws the shader or program log and deletes it) and frees the shaders. A lost context
+    // reports every link as failed: not an error, the engine is built again when it comes back.
     finishProgram({program,objects}){const gl=this.gl;try{
-      if(!gl.getProgramParameter(program,gl.LINK_STATUS)){
+      if(!gl.getProgramParameter(program,gl.LINK_STATUS)&&!gl.isContextLost()){
         for(const s of objects)if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));
         throw new Error(gl.getProgramInfoLog(program));}
       return {program,locations:{}};

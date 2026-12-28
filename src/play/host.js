@@ -7,10 +7,12 @@
  if (window.top !== window) return;
  const api = window.BxImageFilter;
  const t = globalThis.BxI18n?.t || ((s, ...a) => s.replace(/\{(\d)\}/g, (m, i) => a[i] ?? m));
+ // The class on the video shows the canvases after it, and only then hides the video: with no canvas there, the video
+ // shows. A browser without :has() (before Chrome 105) drops that rule alone and leaves the video under the canvas.
  const CSS = `
-video.bxif-play-source{opacity:0 !important}
 canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;background:#000;z-index:0;visibility:hidden}
 video.bxif-play-source~canvas.bxif-play-canvas{visibility:visible}
+video.bxif-play-source:has(~canvas.bxif-play-canvas){opacity:0 !important}
 .bxif-play-launch{position:fixed;left:0;top:0;z-index:2147483646;width:44px;height:44px;border:0;border-radius:50%;background:none;
  display:block;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
  transition:opacity .25s,left .2s,top .2s;opacity:.95;padding:0;margin:0;box-sizing:border-box;filter:drop-shadow(0 1px 3px rgba(0,0,0,.6))}
@@ -67,11 +69,21 @@ video.bxif-play-source~canvas.bxif-play-canvas{visibility:visible}
   // 900: the checks are 1 s apart, give or take the timer's jitter.
   else if (lostSince && now - lostSince > 900) p.$video.classList.remove('bxif-play-source');
  }
+ // The canvases cover the video's box, which must be positioned.
+ function anchor(video) {
+  const parent = video.parentElement;
+  if (parent && getComputedStyle(parent).position === 'static') parent.style.position = 'relative';
+ }
+ // Puts the canvases (WebGPU's under WebGL2's) back after the video when the site dropped them or moved the video.
+ function keepInPlace(p) {
+  const video = p.$video, canvases = [p.bxGpu?.canvas, p.$canvas].filter(Boolean);
+  if (canvases.every(c => c.parentElement === video.parentElement && video.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+  anchor(video);video.after(...canvases);
+ }
  // Starts a WebGL2Player over video, which stays visible until the first frame is drawn; if it cannot start, drops it.
  async function attach(video) {
   ensureStyle();
-  const parent = video.parentElement;
-  if (parent && getComputedStyle(parent).position === 'static') parent.style.position = 'relative';
+  anchor(video);
   const p = new WebGL2Player(video);
   p.$canvas.classList.add('bxif-play-canvas');
   p.$canvas.setAttribute('aria-hidden', 'true');
@@ -100,14 +112,14 @@ video.bxif-play-source~canvas.bxif-play-canvas{visibility:visible}
   try { p.destroy(); } catch (error) { console.warn('[BxImageFilter] play.xbox.com', error); }
   setStreaming(false);
  }
- // srcObject changes fire no DOM mutation: a light check once a second (and on DOM changes) follows the
- // video from creation to teardown, including a reconnect that replaces it, and the loss or return of the context.
+ // srcObject changes fire no DOM mutation: a light check once a second (and on DOM changes) follows the video from
+ // creation to teardown, including a reconnect that replaces it, a lost context and a canvas out of place.
  function scan() {
   ensureUi();
   const current = player || starting;
   if (current) {
    const v = current.$video;
-   if (!isStream(v) || findStream() !== v) detach(); else { if (player) updateView(player); return; }
+   if (!isStream(v) || findStream() !== v) detach(); else { if (player) { keepInPlace(player); updateView(player); } return; }
   }
   if (performance.now() < retryAt) return;
   const video = findStream();

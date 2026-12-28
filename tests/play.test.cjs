@@ -170,6 +170,9 @@ function host({store={},vw=800,vh=400,player=()=>class {}}={}){
  class Node {
   constructor(tag){this.tagName=String(tag).toUpperCase();this.children=[];this.parent=null;this.attrs={};this.style={};this.dataset={};this.listeners=[];this.hidden=false;this.className='';this.textContent='';this.innerHTML='';}
   get isConnected(){let n=this;while(n.parent)n=n.parent;return n===doc;}
+  get parentElement(){return this.parent;}
+  compareDocumentPosition(n){return this.parent.children.indexOf(n)>this.parent.children.indexOf(this)?4:2;}
+  after(...nodes){for(const n of nodes)n.remove();const list=this.parent.children;list.splice(list.indexOf(this)+1,0,...nodes);for(const n of nodes)n.parent=this.parent;}
   append(...nodes){for(const n of nodes){if(typeof n==='string'){this.textContent+=n;continue;}if(n.parent)n.parent.children.splice(n.parent.children.indexOf(n),1);n.parent=this;this.children.push(n);}}
   remove(){if(this.parent){this.parent.children.splice(this.parent.children.indexOf(this),1);this.parent=null;}}
   contains(n){for(;n;n=n.parent)if(n===this)return true;return false;}
@@ -201,7 +204,7 @@ function host({store={},vw=800,vh=400,player=()=>class {}}={}){
  const context={document:doc,console,
   localStorage:{getItem:k=>store[k]??null,setItem(k,v){store[k]=String(v);}},
   getComputedStyle:()=>({position:'relative',paddingTop:'0px',paddingRight:'0px',paddingBottom:'0px',paddingLeft:'0px'}),
-  MutationObserver:class {constructor(fn){mutated=fn;}observe(){}disconnect(){}},requestAnimationFrame:fn=>rafs.push(fn),performance:{now:()=>clock.now},MediaStream,
+  MutationObserver:class {constructor(fn){mutated=fn;}observe(){}disconnect(){}},requestAnimationFrame:fn=>rafs.push(fn),performance:{now:()=>clock.now},MediaStream,Node:{DOCUMENT_POSITION_FOLLOWING:4},
   setInterval:()=>0,clearInterval(){},setTimeout(fn,ms){timers.push({fn,ms,id:++tid});return tid;},clearTimeout(id){const i=timers.findIndex(t=>t.id===id);if(i>=0)timers.splice(i,1);},
   location:{hostname:'play.xbox.com'},WebGL2Player:player({Node,status,clock,mutated:()=>mutated()})};
  vm.createContext(context);
@@ -218,7 +221,7 @@ function host({store={},vw=800,vh=400,player=()=>class {}}={}){
  const runTimers=ms=>{for(const t of timers.splice(0))if(t.ms<=ms)t.fn();else timers.push(t);};
  // The stream's <video>, playing a live WebRTC track; time passes with the host's 1 s check and, on every
  // animation frame, whatever the DOM mutations queued.
- const addVideo=()=>{const v=new Node('video');Object.assign(v,{srcObject:new MediaStream(),videoWidth:1280});Object.defineProperty(v,'parentElement',{get(){return this.parent;}});body.append(v);videos.push(v);return v;};
+ const addVideo=()=>{const v=new Node('video');Object.assign(v,{srcObject:new MediaStream(),videoWidth:1280});body.append(v);videos.push(v);return v;};
  const flush=async()=>{for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r));};
  const pass=async(ms,frame=()=>{})=>{for(const end=clock.now+ms;clock.now<end;){clock.now+=20;for(const fn of rafs.splice(0))fn();frame();if(clock.now%1000===0)g.BxImageFilter.playHost.scan();await flush();}};
  return {g,doc,win,fire,launcher,dialog,backdrop,game,seen,store,mounted,runTimers,status,addVideo,pass,host:g.BxImageFilter.playHost,
@@ -356,7 +359,7 @@ test('host: the original video is hidden only once a frame was drawn on the canv
  await h.run(20);assert.equal(h.treated(),true,'covered by the first frame, without waiting for the 1 s check');
  assert.equal(h.made[0].callbacks.length,0,'nothing is left running per frame');
  // The canvas shows only while the video is hidden, so the two never disagree.
- assert.match(fs.readFileSync('src/play/host.js','utf8'),/visibility:hidden\}\nvideo\.bxif-play-source~canvas\.bxif-play-canvas\{visibility:visible\}/);
+ assert.match(fs.readFileSync('src/play/host.js','utf8'),/visibility:hidden\}\nvideo\.bxif-play-source~canvas\.bxif-play-canvas\{visibility:visible\}\nvideo\.bxif-play-source:has\(~canvas\.bxif-play-canvas\)\{opacity:0 !important\}/);
 });
 test('host: a context lost for more than 1 to 2 s shows the original video; a shorter loss changes nothing',async()=>{
  const h=streamHost();await h.run(1500);assert.equal(h.treated(),true);const p=h.made[0];
@@ -391,6 +394,15 @@ test('host: context lost at creation: the video is never hidden, the treatment s
  for(let t=0;t<4000;t+=20){await h.run(20);assert.equal(h.treated(),false);}
  const p=h.made[0];assert.equal(h.made.length,1);assert.equal(h.host.player(),p);assert.equal(p.callbacks.length,0);
  h.status.mode='ready';p.lost=false;await h.run(1000);assert.equal(h.treated(),true);
+});
+test('host: canvases the site dropped, or left before a video it moved, go back after the video',async()=>{
+ const h=streamHost();await h.run(1500);const p=h.made[0],after=()=>{const list=h.video.parent.children,i=list.indexOf(h.video);return list.slice(i+1,i+3);};
+ p.$canvas.remove();await h.run(1000);assert.equal(after()[0],p.$canvas);
+ const box=h.doc.createElement('div');h.doc.body.append(box);box.append(h.video);await h.run(1000);assert.equal(after()[0],p.$canvas,'follows the video to another box');
+ // WebGPU's canvas stays under WebGL2's.
+ const gpu=h.doc.createElement('canvas');p.bxGpu={canvas:gpu};await h.run(1000);assert.deepEqual(after(),[gpu,p.$canvas]);
+ box.append(h.video);await h.run(1000);assert.deepEqual(after(),[gpu,p.$canvas]);
+ assert.equal(h.made.length,1,'same player');assert.equal(h.treated(),true);
 });
 test('host: with WebGPU drawing, losing the WebGL2 context changes nothing until WebGL2 has to draw',async()=>{
  const h=streamHost();await h.run(1500);const p=h.made[0];h.status.renderer.active='webgpu';p.lost=true;

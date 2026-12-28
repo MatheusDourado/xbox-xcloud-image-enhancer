@@ -113,10 +113,41 @@ probe=r'''
   t0=performance.now();lose.loseContext();await until(()=>!on(video),4000,'original video back after a lasting loss');const took=performance.now()-t0;
   check(took>900&&took<2500&&screen()==='video 1, canvas hidden',`A lasting loss shows the original video in 1 to 2 s (${Math.round(took)} ms; ${screen()})`);
   {const c0=video.currentTime;await wait(1500);check(video.currentTime-c0>1&&!on(video)&&host.player()===p&&canvasCount()===1,'The game keeps playing on the original video and the player stays, to come back');}
+  // Choosing WebGPU meanwhile, with Fluidez: its canvas has a black background, so it must stay hidden until the pacer
+  // has shown a frame on it and the host shows the treatment. The engine is a fake (no WebGPU here): it holds present().
+  const gpu=globalThis.BxWebGPU,real={supported:gpu.supported,create:gpu.create};let fake=null;gpu.supported=()=>true;
+  gpu.create=async(canvas,options)=>fake={renderer:'webgpu',canvas,hold:true,shown:0,frames:0,failed:null,adapter:null,timestamps:false,warmMs:0,floatTargets:true,diagnostics:options.diagnostics,
+   budget:{revision:0,reason:'',cuts:[],p95:null,neuralAllowed:true,cadence(){},fenceTrend:()=>false},supports:()=>true,outputSize:(w,h)=>({width:w,height:h}),
+   render(){this.frames++;return true;},present(){if(this.hold)return false;this.shown++;return true;},poll(){},resetHistory(){},resetBudget(){},releasePaced(){},destroy(){}};
+  const gpuScreen=()=>`${screen()}, WebGPU canvas ${fake?getComputedStyle(fake.canvas).visibility:'none'}`;
+  api.update({renderer:'webgpu',fluidity:'balanced',capture:'video'});await until(()=>api.status.renderer.active==='webgpu'&&fake.frames>5,5000,'WebGPU chosen during the loss');
+  check(fake.shown===0&&gpuScreen()==='video 1, canvas hidden, WebGPU canvas hidden',`Before its first present() the WebGPU canvas does not cover the original video (${gpuScreen()})`);
+  fake.hold=false;await until(()=>on(video),3000,'treatment by WebGPU during the loss');
+  check(fake.shown>0&&gpuScreen()==='video 0, canvas visible, WebGPU canvas visible'&&p.$canvas.style.opacity==='0',`After it, WebGPU brings the treatment back with the WebGL2 context still lost (${gpuScreen()})`);
+  // Only the canvas that draws dropped by the site: put back too.
+  fake.canvas.remove();await until(()=>fake.canvas.isConnected,2500,'WebGPU canvas put back');check(fake.canvas.nextElementSibling===p.$canvas&&gpuScreen()==='video 0, canvas visible, WebGPU canvas visible','A WebGPU canvas dropped by the site is put back');
+  api.update({renderer:'auto'});await until(()=>!on(video),4000,'original video when the lost WebGL2 has to draw again');api.update({fluidity:'off'});
   f0=p.bxTiming.lastShown;lose.restoreContext();await until(()=>on(video),5000,'treatment back after the restore');
   // Deleting the objects of the lost context raises one INVALID_OPERATION: cleared, so what is read is the new frame's.
   p.gl.getError();
   check(p.bxTiming.lastShown>f0&&screen()==='video 0, canvas visible'&&lit(p)&&p.gl.getError()===p.gl.NO_ERROR&&api.status.mode!=='error',`The treatment comes back with a new frame (${screen()}, ${api.status.mode})`);
+  // With Fluidez a treated frame waits for its time in a texture. A canvas that has just taken over, or was just
+  // cleared by a new size, must not wait blank for it: when the page can paint, a frame of this engine is on it.
+  {let last=null;const watchPresent=e=>{const present=e.present;e.present=function(name){const ok=present.call(this,name);if(ok)last={e,w:p.$canvas.width};return ok;};};
+   const blank=[],count={};let step='';const seen=new MutationObserver(()=>{count[step]=(count[step]||0)+1;if(last?.e!==p.bxRender||last.w!==p.$canvas.width)blank.push(step);});
+   gpu.create=(create=>async(...a)=>{const e=await create(...a);e.hold=false;watchPresent(e);return e;})(gpu.create);
+   watchPresent(p.bxEngine);api.update({fluidity:'balanced',capture:'video'});await until(()=>last,3000,'paced frames');
+   seen.observe(p.$canvas,{attributes:true,attributeFilter:['style','width','height']});
+   step='size';api.update({output:'1440'});await until(()=>count.size,3000,'new output size');await wait(300);
+   step='WebGPU';api.update({renderer:'webgpu'});await until(()=>count.WebGPU,3000,'switch to WebGPU');await wait(300);
+   step='WebGL2';api.update({renderer:'auto'});await until(()=>count.WebGL2,3000,'switch to WebGL2');await wait(300);seen.disconnect();
+   check(blank.length===0,`No blank canvas with Fluidez on a new size or renderer (${blank.join(', ')||'none'} of ${Object.keys(count).join(', ')})`);
+   api.update({fluidity:'off',output:BxRestoration.defaults.output});Object.assign(gpu,real);}
+  // The site drops the canvas, or puts the video back after it or in another box: the picture stays and the treatment returns.
+  {const inPlace=()=>p.$canvas.isConnected&&video.nextElementSibling===p.$canvas&&screen()==='video 0, canvas visible',box=document.createElement('div');box.style.cssText='width:100%;height:100%';
+   for(const [what,change] of [['canvas removed',()=>p.$canvas.remove()],['video put back after the canvas',()=>p.$canvas.after(video)],['video moved to another box',()=>{container.append(box);box.append(video);}]]){
+    change();const shown=getComputedStyle(video).opacity;await until(inPlace,2500,what+': treatment back');f0=p.bxTiming.lastShown;await until(()=>p.bxTiming.lastShown>f0,2000,'frames');
+    check(shown==='1'&&host.player()===p&&canvasCount()===1&&getComputedStyle(video.parentElement).position==='relative',`Recovers from: ${what} (video opacity ${shown} meanwhile, same player)`);}}
   // The context is lost right after its creation, as seen in the game: init() does not reject.
   // again(): a new game on a new <video>; returns its follow() log.
   const again=()=>{video.srcObject=null;video.remove();const track=b.getReceivers().find(x=>x.track.kind==='video').track;video=makeVideo();const log=follow(video);video.srcObject=new MediaStream([track]);video.play().catch(()=>{});return log;};
