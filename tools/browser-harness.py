@@ -91,7 +91,7 @@ probe=r'''
   check(timer?/Equilíbrio padrão/.test(hintOf('gpuBudget'))&&/Acima do limite \(p95\)/.test(hintOf('gpuBudget'))&&/Tratamento \(GPU p95\)/.test(text):/3, 6 e 10 ms se comportam igual/.test(hintOf('gpuBudget'))&&!/Equilíbrio padrão/.test(hintOf('gpuBudget'))&&/Tratamento \(GPU ≈ fence, p95\)/.test(text),'Budget hint and GPU label follow the measurement kind ('+BxImageFilter.status.measurement+')');
   const m=menu.querySelector('input[data-bxif-key=sharpening]');check(m.max==='2','Método offers USM, CAS and RCAS only');m.value='0';m.dispatchEvent(new InputEvent('input'));}
  const sharpening=menu.querySelector('input[data-bxif-key=sharpening]');choose(sharpening,2);player.updateFrame();
- check(BxImageFilter.settings.sharpening==='rcas'&&player.gl.getError()===player.gl.NO_ERROR,'RCAS selector renders through native adapter');
+ {const error=player.gl.getError();check(BxImageFilter.settings.sharpening==='rcas'&&error===player.gl.NO_ERROR,'RCAS selector renders through native adapter (sharpening '+BxImageFilter.settings.sharpening+', getError '+error+', isContextLost '+player.gl.isContextLost()+')');}
  const measure=[...menu.querySelectorAll('button')].find(b=>b.textContent==='Iniciar medição');await measure.onclick();
  adapterInput.currentTime+=.016;player.updateFrame();
  check(player.bxEngine.diagnostics.report().segments.length===1,'Menu starts opt-in diagnostic capture');
@@ -137,7 +137,9 @@ probe=r'''
   choose(fluidity,1);check(BxImageFilter.settings.fluidity==='balanced'&&capture.disabled===!BxImageFilter.directSupported(),'Captura follows Fluidez');
   choose(fluidity,0);await sleep(320);check(BxImageFilter.settings.fluidity==='off'&&capture.disabled,'Fluidez off disables Captura again');}
  // No horizontal scroll at a 430 px content width (the host dialog is at most 440 px).
- {menu2.style.width='430px';await sleep(50);check(root.scrollWidth<=root.clientWidth&&root.getBoundingClientRect().width<=430,'Panel fits 430 px without horizontal scroll ('+root.scrollWidth+')');menu2.style.width='';}
+ {menu2.style.width='430px';await sleep(50);const width=root.getBoundingClientRect().width;
+  // Layout works in 1/64 px, and the rectangle may read a hair over 430.
+  check(root.scrollWidth<=root.clientWidth&&width<430.1,'Panel fits 430 px without horizontal scroll (scroll '+root.scrollWidth+' of '+root.clientWidth+', width '+width+')');menu2.style.width='';}
  // Live decoder line from a simulated WebRTC connection (two snapshots 2 s apart: 60 frames, 0.6 s decode).
  {let n=0;window.STATES={currentStream:{peerConnection:{getStats:async()=>{n++;return new Map([['v',{type:'inbound-rtp',kind:'video',framesDecoded:100+60*n,totalDecodeTime:.6*n,jitterBufferDelay:.9*n,jitterBufferEmittedCount:60*n,framesPerSecond:30,codecId:'c',powerEfficientDecoder:true,decoderImplementation:'MediaCodec'}],['c',{mimeType:'video/H264',sdpFmtpLine:'profile-level-id=640c1f'}],['p',{type:'candidate-pair',nominated:true,state:'succeeded',currentRoundTripTime:.042}]]);}}}};
   const out=name=>menu2.querySelector(`[data-bxif-out=${name}]`).textContent;
