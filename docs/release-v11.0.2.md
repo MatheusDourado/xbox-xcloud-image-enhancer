@@ -27,7 +27,18 @@ Os filtros, os valores padrão e os shaders são os mesmos da v11.0.1.
 
 **Navegador automatizado**, com vídeo WebRTC real entre duas pontas na mesma máquina e um quadro atrasado em 45 ms: depois do atraso, a v11.0.1 mostrou fora do ritmo de 57 a 67 de cerca de 70 quadros. A v11.0.2 mostrou no máximo 1. É uma medição feita à mão, com cinco repetições nesta versão; a verificação automática do projeto roda o teste uma vez e aceita até 8%.
 
-**Jogo real no Mac:** **[PREENCHER ANTES DE PUBLICAR: medição com 11.0.1 e 11.0.2 alternadas]**
+**Quadros do jogo real**, gravados no Mac em quatro trechos de Forza Horizon 5. Os mesmos quadros passaram pelas duas versões, com Fluidez Auto e captura direta. É um cálculo sobre a gravação, não a imagem na tela.
+
+| Trecho | 60 Hz: v11.0.1 | 60 Hz: v11.0.2 | 75 Hz: v11.0.1 | 75 Hz: v11.0.2 |
+| --- | --- | --- | --- | --- |
+| Rede boa 1 | 48 | 10 | 38 | 25 |
+| Rede boa 2 | 65 | 7 | 20 | 12 |
+| Rede boa 3 | 118 | 15 | 53 | 27 |
+| Rede ruim | 103 | 34 | 87 | 49 |
+
+Travadas por minuto. A espera média a 60 Hz foi de 14 a 24 ms para 38 a 45 ms.
+
+**Ao vivo no mesmo Mac**, em tela de 75 Hz e com uma versão de trabalho anterior às últimas correções, as duas empataram: 30 travadas por minuto na nova, 34 e 16 na v11.0.1. O Wi-Fi oscilou durante os testes. Pausas longas da rede continuam aparecendo nas duas versões.
 
 ## Ainda sem medição
 
