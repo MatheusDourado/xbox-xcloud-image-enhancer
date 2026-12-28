@@ -19,8 +19,9 @@ for(const renderer of ['webgl2','webgpu'])test(renderer+' mode changes keep the 
  const next=ctx.ensurePacer(player,'max');
  assert.equal(next,first,'the same pacer');assert.equal(next.mode,'max');assert.equal(next.queued,3);
  assert.deepEqual(cancelled,[]);assert.deepEqual(discarded,[]);assert.deepEqual(events,['fluidity:balanced','fluidity:max']);
- next.add({slot:'paced3',arrival:3});assert.equal(next.queued,3,'one overflow');
- for(let i=0;i<6;i++){now+=1000/60;loop();if(i===0)assert.equal(ctx.ensurePacer(player,'balanced').mode,'balanced');}
- assert.deepEqual(shown,['paced0','paced1','paced2','paced3'],'every queued frame is shown across two mode changes');assert.deepEqual(drops,[1]);
+ // A frame of the old mode still waiting is not lost to the one being written: three queued, that one and the one on screen.
+ next.add({slot:'paced3',arrival:3});assert.equal(next.queued,4);
+ for(let i=0;i<6;i++){now+=1000/60;loop(now);if(i===0)assert.equal(ctx.ensurePacer(player,'balanced').mode,'balanced');}
+ assert.deepEqual(shown,['paced0','paced0','paced1','paced2','paced3'],'every queued frame is shown across two mode changes');assert.deepEqual(drops,[]);
  ctx.stopPacer(player);assert.deepEqual(discarded,[ticket]);assert.deepEqual(destroyed,gl?['texture','fbo']:['texture']);assert.equal(engine.targets.paced0,undefined);assert.equal(cancelled.length,1);
 });
