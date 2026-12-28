@@ -25,3 +25,14 @@ for(const renderer of ['webgl2','webgpu'])test(renderer+' mode changes keep the 
  assert.deepEqual(shown,['paced0','paced0','paced1','paced2','paced3'],'every queued frame is shown across two mode changes');assert.deepEqual(drops,[]);
  ctx.stopPacer(player);assert.deepEqual(discarded,[ticket]);assert.deepEqual(destroyed,gl?['texture','fbo']:['texture']);assert.equal(engine.targets.paced0,undefined);assert.equal(cancelled.length,1);
 });
+test('the Máxima runs on the time of the display refresh; the Equilibrada, the 250 ms check and the waits on the time of the call',()=>{
+ let loop=null,now=0;const waits=[],ticks=[];
+ const ctx={performance:{now:()=>now},document:{},hiddenAt:-Infinity,renderable:()=>true,shownAt(t,end){waits.push(end);},requestAnimationFrame:fn=>{loop=fn;return 1;},cancelAnimationFrame(){}};
+ vm.runInNewContext(fs.readFileSync('src/restoration-engine.js','utf8'),ctx);const source=fs.readFileSync('src/image-filter.js','utf8');
+ vm.runInNewContext(source.slice(source.indexOf(' function stopPacer('),source.indexOf(' function freeSlot(')),ctx);
+ const create=ctx.BxRestoration.createPacer;ctx.BxRestoration.createPacer=mode=>{const p=create(mode),tick=p.tick;p.tick=t=>{ticks.push(t);return tick(t);};return p;};
+ const player={bxRender:{present:()=>true,releasePaced(){},diagnostics:{interval(name,v){waits.push([name,v]);},dropped(){}}},bxTiming:{raf:null}},p=ctx.ensurePacer(player,'max');
+ p.add({slot:'paced0',arrival:90});now=112;loop(100);assert.deepEqual(ticks,[100]);assert.equal(player.bxTiming.lastTick,112);
+ assert.deepEqual(waits,[112,['wait',22]]);
+ ctx.ensurePacer(player,'balanced');now=130;loop(117);assert.equal(ticks[1],130);
+});

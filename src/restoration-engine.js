@@ -388,7 +388,7 @@
         // An irregular server takes the median away from 30 FPS: max uses the mean period, 30/60 exact within 5%.
         const read=n=>{const m=meanPeriod(deltas.slice(-n));return [1000/30,1000/60].find(k=>Math.abs(m-k)<k*.05)??m;};
         // The game changed rate (menu and match): only the newest intervals belong to the new one.
-        if(cadence&&Math.abs(read(16)-cadence)>cadence*.2){deltas.splice(0,deltas.length-10);restart();}
+        if(cadence&&Math.abs(read(20)-cadence)>cadence*.2){deltas.splice(0,deltas.length-10);restart();}
         cadence=read(30);
       }else if(deltas.length>=5){const m=[...deltas].sort((a,b)=>a-b)[deltas.length>>1];cadence=Math.abs(m-1000/30)<2?1000/30:Math.abs(m-1000/60)<1?1000/60:m;}}
     // Max: slots from the last frame to one whose time is n periods after it. One unless over .7 off, so jitter neither skips a
@@ -404,19 +404,16 @@
       const kind=f.rtp==null?'arrival':f.clock||'rtp',ref=f.rtp??f.arrival;
       if(kind!==clock||lastRef!==null&&(ref<lastRef||ref-lastRef>1000)){clock=kind;lastRef=null;restart();}
       const interval=lastRef===null?null:ref-lastRef;if(interval!==null)updateCadence(interval);lastRef=ref;
-      let base=null,step=1,p;
+      let base=null,p;
       if(mode==='balanced'&&kind!=='arrival')base=ref;
       else if(cadence){
         // Whole periods since the last slot: a missing source frame holds the previous one for exactly
         // two. Following the clock by 5% per frame absorbs drift and filters jitter.
-        const n=(ref-grid)/cadence,next=grid===null?ref:grid+cadence*(step=mode==='max'?slots(n):Math.max(1,Math.round(n)));
+        const n=(ref-grid)/cadence,next=grid===null?ref:grid+cadence*(mode==='max'?slots(n):Math.max(1,Math.round(n)));
         base=grid=next+.05*(ref-next);
       }
       if(base!==null){transits.push(f.arrival-base);if(transits.length>90)transits.shift();}
       if(base!==null&&mode==='max'){
-        // How late each frame of the last 10 s came. A shared slot means the frame before it was a whole slot later than it read.
-        f.base=base;if(step||!seen.length)seen.push([f.arrival,f.arrival-base]);else seen.at(-1)[1]+=cadence;
-        while(seen[1]?.[0]<=f.arrival-10000)seen.shift();
         // The usual transit of the last 90 frames plus a fixed slack, moving 0.25 ms per frame at most: a late frame is shown
         // as it arrives and changes nothing for the next ones. When the last 18 transits say the usual one changed for good (a
         // new network route), the wait follows at once. 90 and 18 hold whole pairs and threes, so those do not look like it.
@@ -435,15 +432,15 @@
         const sorted=[...transits].sort((a,b)=>a-b),target=sorted[Math.min(sorted.length-1,Math.floor(sorted.length*.95))]+minDelay;
         offset=offset===null||target>offset?target:Math.max(target,offset-.25);p=base+offset;
       }else p=f.arrival+minDelay;
-      if(p<f.arrival)p=f.arrival;
+      f.plan=p;if(p<f.arrival)p=f.arrival;
       // Never let the schedule fall behind real time by more than about a frame and a half.
       if(mode!=='max'&&cadence&&p-f.arrival>cadence*1.5)p=f.arrival+minDelay;
       if(lastP!==null&&p<lastP)p=lastP;
       f.p=p;lastP=p;
     }
-    // Max: whether f can go now, a refresh sooner than its turn: this far behind its clock, every frame of the last 10 s (seen)
-    // would still have been on time, with 4 ms to spare.
-    const spare=(f,now)=>seen[0]?.[0]<=now-10000&&now-f.base>=Math.max(...seen.map(e=>e[1]))+4;
+    // Max: whether f can go now, a refresh sooner than its turn: shown no further behind its time than f would be, every frame
+    // of the last 10 s would still have waited 4 ms (seen: time shown, wait, time behind; plan: before a late frame's own arrival moves it).
+    const spare=(f,now)=>seen[0]?.[0]<=now-10000&&seen.every(([,wait,behind])=>wait-Math.max(0,behind-(now-f.plan))>=4);
     // Max: whether f, the oldest frame queued, goes on this display refresh. When the cadence is a whole number of refreshes
     // each frame stays exactly that many, unless it is over .8 refresh away from its time: a time next to the edge of a
     // refresh then does not turn 1 ms of jitter into a whole refresh. After a late frame the display stays up to 1.8 refreshes
@@ -486,7 +483,13 @@
         if(pick>0)pick=queue[0].keep?0:pick-1;
         if(pick>0)dropped+=pick;
         const f=queue.splice(0,pick+1).pop();f.shown=lastShown=now;
-        const delay=Math.max(0,now-f.arrival);extra=extra===null?delay:extra*.9+delay*.1;
+        const delay=Math.max(0,now-f.arrival);
+        if(!f.keep){
+          // On its own arrival times a late frame reads a slot less behind than it was, until the next ones give the slot back.
+          const behind=now-f.plan;for(const e of seen.slice(-3))e[2]=Math.max(e[2],behind);
+          seen.push([now,delay,behind]);while(seen[1]?.[0]<=now-10000)seen.shift();
+        }
+        extra=extra===null?delay:extra*.9+delay*.1;
         return f;
       },
       // Empties the queue and forgets cadence, clocks, delays and the drop count.

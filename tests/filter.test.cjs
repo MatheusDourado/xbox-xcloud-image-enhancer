@@ -99,7 +99,7 @@ test('no Better xCloud preferences in the API or the support summary',()=>{const
 test('saved Nativo loads as CAS',()=>{assert.equal(load('{"sharpening":"native"}').context.window.BxImageFilter.settings.sharpening,'cas');});
 
 // v11.0.2: direct capture paces on the frames' RTP time. VideoFrame.timestamp follows the delivery, not the server.
-async function directRun(rtpOf){
+async function directRun(rtpOf,{mode='max',frames=120,before=()=>{},late=n=>n*7%13}={}){
  const {context,player}=load(null),api=context.window.BxImageFilter,added=[];let now=0,deliver;
  const track={readyState:'live',clone:()=>({stop(){}}),stop(){}};
  Object.assign(context,{performance:{now:()=>now},screen:{height:96},requestAnimationFrame:()=>1,cancelAnimationFrame(){},VideoFrame:class{},
@@ -107,10 +107,10 @@ async function directRun(rtpOf){
  const create=context.BxRestoration.createPacer;context.BxRestoration.createPacer=mode=>{const p=create(mode),add=p.add;p.add=f=>{added.push(f);return add(f);};return p;};
  const engine={frames:0,budget:{revision:0,cuts:[]},ext:true,outputSize:()=>({width:128,height:96}),render(){this.frames++;return true;},present:()=>true,resetHistory(){},releasePaced(){},diagnostics:{interval(){},dropped(){}}};
  Object.assign(player,{bxEngine:engine,bxRender:engine,gl:{useProgram(){},isContextLost:()=>false,getError:()=>0,NO_ERROR:0},$canvas:{width:128,height:96},$video:{width:128,height:96,srcObject:{getVideoTracks:()=>[track]}},targetFps:60});
- Object.assign(api.settings,{fluidity:'max',capture:'direct'});player.updateFrame();added.length=0;// The video path draws until the first direct frame.
+ Object.assign(api.settings,{fluidity:mode,capture:'direct'});player.updateFrame();added.length=0;// The video path draws until the first direct frame.
  // The server is steady (RTP); delivery, and with it the frame timestamp, swings by up to 12 ms.
- for(let n=0;n<120;n++){now=1000+n*1000/30+n*7%13;const rtpTimestamp=rtpOf(n);deliver({done:false,value:{displayWidth:128,displayHeight:96,timestamp:now*1000,metadata:()=>({rtpTimestamp}),close(){}}});await new Promise(setImmediate);}
- return {added,server:player.bxTiming.server.map(e=>e[1]).filter(v=>v!==null)};}
+ for(let n=0;n<frames;n++){before(n,api,player);now=1000+n*1000/30+late(n);const rtpTimestamp=rtpOf(n);deliver({done:false,value:{displayWidth:128,displayHeight:96,timestamp:now*1000,metadata:()=>({rtpTimestamp}),close(){}}});await new Promise(setImmediate);}
+ return {api,player,added,server:player.bxTiming.server.map(e=>e[1]).filter(v=>v!==null)};}
 const rtpAt=n=>(0xFFFFF000+n*3000)>>>0;// 90 kHz, wrapping around 32 bits
 test('direct capture paces and grades the server on the RTP time of the frames',async()=>{
  const {added,server}=await directRun(rtpAt);assert.equal(added.length,120);assert.equal(new Set(added.map(f=>f.clock)).size,1);
@@ -122,6 +122,33 @@ test('a frame without RTP time does not switch clocks; losing it for good goes b
  const one=await directRun(n=>n%10===5?undefined:rtpAt(n));assert.equal(new Set(one.added.map(f=>f.clock)).size,1);
  for(let n=1;n<120;n++)assert.ok(one.added[n].rtp>one.added[n-1].rtp,'the clock never goes back');assert.ok(one.server.every(v=>Math.abs(v-1000/30)<1e-6),'an estimated time is not a server interval');
  const gone=await directRun(n=>n<40?rtpAt(n):undefined),clocks=gone.added.map(f=>f.clock);assert.equal(clocks[119],'frame');assert.equal(clocks.filter((c,i)=>i&&c!==clocks[i-1]).length,1,'one switch');assert.ok(Math.max(...gone.server)<100,'no interval across the two clocks');});
+const ticking=(n,api,player)=>player.bxTiming?.pacer?.tick(1000+n*1000/30);// A display refresh before each frame.
+test('only the Máxima paces on the RTP time: the Equilibrada keeps the frame timestamp, and a mode change keeps the queue',async()=>{
+ const calm=await directRun(rtpAt,{mode:'balanced',before:ticking});assert.ok(calm.added.every(f=>f.clock==='frame'));
+ for(let n=1;n<120;n++)assert.ok(Math.abs(calm.added[n].rtp-calm.added[n-1].rtp-(1000/30+n*7%13-(n-1)*7%13))<1e-6,'its times are the delivery ones, as in v11.0.1');
+ assert.equal(calm.api.status.fluidity.clock,'frame');
+ let queued;const turn=await directRun(rtpAt,{mode:'balanced',before(n,api,player){if(n===60){queued=player.bxTiming.pacer.pending;api.settings.fluidity='max';}if(n===61)assert.deepEqual(player.bxTiming.pacer.pending.slice(0,queued.length),queued);}});
+ assert.deepEqual([...new Set(turn.added.map(f=>f.clock))],['frame','direct-rtp']);assert.equal(turn.added.findIndex(f=>f.clock==='direct-rtp'),60);
+});
+test('Auto goes to the Máxima at 30 FPS even when one frame in six has no RTP time',async()=>{
+ const run=await directRun(n=>n%6===5?undefined:rtpAt(n),{mode:'auto',frames:240});assert.equal(run.player.bxTiming.pacer.mode,'max');
+ assert.ok(run.server.length>50&&run.server.every(v=>Math.abs(v-1000/30)<1e-6),'an interval over a frame without the time counts for both');
+});
+test('the RTP time takes over after 30 frames that have it, whether the first one lacked it or it was lost for a while',async()=>{
+ const from=(run,clock)=>run.added.findIndex(f=>f.clock===clock);
+ const late=await directRun(n=>n?rtpAt(n):undefined,{before:ticking});assert.equal(late.added[0].clock,'frame');assert.equal(from(late,'direct-rtp'),30);assert.equal(late.api.status.fluidity.clock,'direct-rtp');
+ const back=await directRun(n=>n<40||n>=100?rtpAt(n):undefined,{frames:200}),clocks=back.added.map(f=>f.clock).filter((c,i,l)=>c!==l[i-1]);assert.deepEqual(clocks,['direct-rtp','frame','direct-rtp']);
+ // A frame without it now and then does not keep it away.
+ const gaps=await directRun(n=>n%10?rtpAt(n):undefined,{frames:200});assert.equal(gaps.added.at(-1).clock,'direct-rtp');
+});
+test('an estimated time that passes the real one after it does not send the clock back, which would restart the pacer',async()=>{
+ // A frame without the time, delivered 45 ms late: the estimate from its timestamp goes beyond the next RTP time.
+ const {added}=await directRun(n=>n%20===10?undefined:rtpAt(n),{late:n=>n%20===10?45:n%20===11?15:0});
+ assert.ok(added[10].rtp-added[9].rtp>2*1000/30);for(let n=1;n<120;n++)assert.ok(added[n].rtp>=added[n-1].rtp,`frame ${n} goes back ${added[n-1].rtp-added[n].rtp} ms`);
+ assert.ok(Math.abs(added[119].rtp-added[9].rtp-110*1000/30)<1e-6);
+ // A server that starts its clock over is followed.
+ const again=await directRun(n=>n<60?rtpAt(n)+900000:n*3000);assert.ok(Math.abs(again.added[119].rtp-again.added[60].rtp-59*1000/30)<1e-6);
+});
 
 // v11.0.2: publish() reads the stream's rate band for the engine that draws and shows the GPU limit in use.
 test('the engine gets the rate band of the stream, under the FPS limit, and the status the limit in use',()=>{

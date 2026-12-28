@@ -268,6 +268,10 @@ test('max pacer counts a missing frame as two periods, even with one in ten miss
  for(let seed=1;seed<=4;seed++){const p=a.createPacer('max'),frames=network(seed,{miss:.1,ms:60000}),add=p.add;let wrong=0,n=0;p.add=f=>{add(f);if(++n>60&&p.cadenceMs!==1000/30)wrong++;};
   pace(p,frames,{hz:59.95});assert.ok(wrong<=n*.01,`seed ${seed}: ${wrong} of ${n} frames off 30 FPS`);assert.equal(p.dropped,0);}
 });
+test('max pacer does not take a hole of five frames for a change of rate',()=>{const a=api();
+ for(const fps of [30,60])for(const hz of [60,59.95])for(let seed=1;seed<=3;seed++){const frames=network(seed,{fps,sigma:2}).filter((_,n)=>n%60<55),p=a.createPacer('max'),shown=pace(p,frames,{hz}),off=gaps(shown).filter(n=>n!==60/fps);
+  assert.ok(off.length<=55*fps/60+3,`${fps} FPS at ${hz} Hz seed ${seed}: ${off.length} intervals off`);}
+});
 test('max pacer gives the wait of late frames back after 10 s of calm, in one go and whatever the phase',()=>{const a=api();
  for(const [fps,hz] of [[30,60],[30,59.95],[30,60.06],[30,120],[60,60],[60,59.95],[60,120]])for(const late of [15,30,45,90])for(let phase=0;phase<6;phase++){
   const run=delay=>{const C=1000/fps,frames=[];let arrival=-1;for(let n=0;n*C<32000;n++){arrival=Math.max(arrival+.5,n*C+20+phase*1000/hz/6+(n===5*fps||n===8*fps?delay:0));frames.push({arrival,rtp:n*C});}
