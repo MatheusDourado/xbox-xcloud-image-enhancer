@@ -53,8 +53,8 @@
    case 'p95': return lo(1.25 * T, 1.6 * T);
    case 'count': return lo(0, 2);
    case 'drops': return lo(0, 5);
-   // The Máxima holds about one 30 FPS frame on purpose: 45 ms is its accepted mean wait.
-   case 'wait': return c.max ? lo(45, 60) : lo(.5 * T, T);
+   // The Máxima holds about one 30 FPS frame on purpose, and up to 64 ms while late frames repeat.
+   case 'wait': return c.max ? lo(45, 70) : lo(.5 * T, T);
    case 'rtt': return lo(50, 100);
    case 'buffer': { const r = c.r || 0; return lo(Math.max(40, r + 15), Math.max(60, r + 40)); }
    case 'decode': return lo(9, 12);

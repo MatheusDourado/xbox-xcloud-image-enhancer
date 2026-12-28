@@ -373,7 +373,7 @@
   function meanPeriod(list){const m=median(list);return list.reduce((a,b)=>a+b,0)/list.reduce((a,b)=>a+periods(b/m),0);}
   // Fluidez frame pacer (balanced or max): add() queues frames, tick(now) returns the one to show. hold: the slack of max (ms).
   function createPacer(mode='balanced',{minDelay=3,lead=4,maxQueue=2,hold=17}={}){
-    const queue=[],deltas=[],transits=[],ticks=[];let lastP=null,lastRef=null,clock=null,grid=null,offset=null,cadence=null,dropped=0,extra=null,lastTick=null,lastShown=null;
+    const queue=[],deltas=[],transits=[],ticks=[];let lastP=null,lastRef=null,clock=null,grid=null,offset=null,cadence=null,dropped=0,extra=null,lastTick=null,lastShown=null,tightAt=null;
     // Forgets the grid and the wait (new clock, new cadence or new mode); lastP keeps the display order.
     function restart(){grid=offset=null;transits.length=0;}
     // Cadence: median of recent intervals, so missing source frames (a 2x interval) do not stretch it,
@@ -430,12 +430,19 @@
     }
     // Max: whether f, the oldest frame queued, goes on this display refresh. When the cadence is a whole number of refreshes
     // each frame stays exactly that many, unless it is over .8 refresh away from its time: a time next to the edge of a
-    // refresh then does not turn 1 ms of jitter into a whole refresh. Otherwise (30 FPS at 75 Hz) the nearest refresh.
+    // refresh then does not turn 1 ms of jitter into a whole refresh. After a late frame the display stays up to 1.8 refreshes
+    // behind its time instead of hurrying back, which would break the rhythm a second time. It takes the refresh back after 10 s
+    // in which every frame had more than a refresh to spare (tightAt: the last one that did not); at once when the queue is
+    // full, as the next frame would push one out, or when the wait has just been redone (under 1 s of transits). Otherwise
+    // (30 FPS at 75 Hz) the nearest refresh.
     function due(f,now){
       const early=f.p-now,refresh=ticks.length>=10?meanPeriod(ticks):null,ratio=refresh&&cadence?cadence/refresh:0,whole=Math.round(ratio);
       if(!whole)return early<=lead;
       if(lastShown===null||Math.abs(ratio-whole)>.1)return early<=refresh/2;
-      return Math.round((now-lastShown)/refresh)>=whole?early<=.8*refresh:early<-.8*refresh;
+      const free=now-tightAt>=10000||queue.length>maxQueue||transits.length<30;
+      const go=early<=(Math.round((now-lastShown)/refresh)>=whole?.8:free?-.8:-1.8)*refresh;
+      if(go&&now-f.arrival<=refresh+4)tightAt=now;
+      return go;
     }
     return {
       get mode(){return mode;},
@@ -464,7 +471,7 @@
         return f;
       },
       // Empties the queue and forgets cadence, clocks, delays and the drop count.
-      reset(){queue.length=deltas.length=ticks.length=0;restart();lastP=lastRef=clock=cadence=extra=lastTick=lastShown=null;dropped=0;}
+      reset(){queue.length=deltas.length=ticks.length=0;restart();lastP=lastRef=clock=cadence=extra=lastTick=lastShown=tightAt=null;dropped=0;}
     };
   }
   // Stream quality between two inbound-rtp video snapshots (getStats, ms timestamps): received bitrate,

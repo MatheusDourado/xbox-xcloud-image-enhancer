@@ -175,7 +175,7 @@ probe=r'''
   const textures=pacedTargets.map(name=>player.bxEngine.targets[name].texture);
   const pacerBefore=player.bxTiming.pacer;BxImageFilter.settings.fluidity='max';adapterInput.currentTime+=.033;player.updateFrame();
   {const st=BxImageFilter.status,fl=st.fluidity,grade=(mode,extraMs)=>{st.fluidity={mode,extraMs,dropped:0,auto:false};return BxImageFilter.ui.snapshot().gWait;};
-   check(grade('max',38)==='good'&&grade('max',70)==='bad'&&grade('balanced',38)==='bad','The wait the Máxima holds on purpose is not graded as a problem');st.fluidity=fl;}
+   check(grade('max',38)==='good'&&grade('max',62)==='ok'&&grade('max',75)==='bad'&&grade('balanced',38)==='bad','The wait the Máxima holds on purpose is not graded as a problem');st.fluidity=fl;}
   check(player.bxTiming.pacer===pacerBefore&&player.bxTiming.pacer.mode==='max'&&textures.every(tex=>player.gl.isTexture(tex)),'Changing pacing mode preserves live WebGL textures');
   BxImageFilter.settings.fluidity='off';adapterInput.currentTime+=.033;player.updateFrame();
   check(!player.bxTiming.pacer&&!Object.keys(player.bxEngine.targets).some(n=>n.startsWith('paced')),'Turning Fluidez off releases its textures and loop');

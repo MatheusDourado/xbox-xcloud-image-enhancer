@@ -32,8 +32,8 @@ A escolha da A vem da prioridade que Matheus declarou ao ver as três. A aprova�
 ### Parte 1: ritmo (`createPacer`, modo Máxima)
 
 - Espera = trânsito mediano recente + uma folga fixa. Um pico isolado não muda a espera.
-- Quadro atrasado aparece assim que chega, e o seguinte volta ao horário normal.
-- A troca de quadro fica presa à atualização da tela já em uso e só muda com desvio maior que 0,8 atualização.
+- Quadro atrasado aparece assim que chega. A tela fica uma atualização mais tarde em vez de correr para recuperar: correr quebrava o ritmo duas vezes por pico. Mudança de 2026-12-28, depois de medir com WebRTC real em laço local.
+- A troca de quadro fica presa à atualização da tela já em uso. Ela só adianta com atraso de verdade (mais de 1,8 atualização), ou com mais de 0,8 quando, nos últimos 10 s, todo quadro mostrado teve mais de uma atualização + 4 ms de sobra. Adianta sem esperar os 10 s em dois casos: fila cheia (o próximo quadro empurraria um para fora) e espera recém-refeita (menos de 1 s de trânsitos).
 - Mudança permanente de atraso (troca de rota da rede) reajusta em até 1 s.
 - A regra de 1,5 quadro sai deste modo.
 - A cadência vem da média dos intervalos normais, não da mediana: com servidor irregular a mediana escapava dos 30 FPS e a grade derivava.
@@ -51,6 +51,17 @@ Simulação a 30 FPS em tela de 60 Hz, 3 sementes de 10 minutos, média por minu
 | | Nova, folga 33 ms | 11,5 | 1,3 | 53,9 ms |
 
 A rede da simulação é inventada. Os números comparam as versões entre si; não preveem o Poco.
+
+A tabela é de antes da regra de ficar mais tarde. Com ela, a 30 FPS em tela de 59,95 Hz, 5 minutos, média de 6 fases da tela:
+
+| Cenário | Regra | Travadas/min | Fora do ritmo/min | Espera |
+| --- | --- | --- | --- | --- |
+| Rede boa | correr | 0 | 2,8 | 37 ms |
+| | ficar mais tarde | 0 | 2,8 | 37 ms |
+| Pico de 45 ms a cada 3 s | correr | 16,8 | 37,3 | 38 ms |
+| | ficar mais tarde | 0,7 | 4,3 | 54 ms |
+| Trânsitos reais do Forza no Mac | correr | 30,7 | 83,5 | 37 ms |
+| | ficar mais tarde | 13,9 | 39,9 | 49 ms |
 
 ### Parte 2: redução automática (`createBudget`)
 
@@ -70,7 +81,7 @@ Pronto quando, no Poco:
 
 - as travadas por minuto da tela caem pelo menos pela metade nos dois jogos;
 - nenhum pico isolado deixa a linha serrilhada depois dele;
-- a espera média da Fluidez fica em até 45 ms;
+- a espera média da Fluidez fica em até 45 ms em rede boa (cerca de 37 ms na simulação); em rede ruim pode passar disso, porque a tela fica mais tarde enquanto os atrasos se repetem;
 - a Estabilidade continua ligada a 30 FPS, sem aquecimento maior que o da 11.0.1 em 20 minutos;
 - Fable 5.2 e Codex 6.3 Astra concordam com a entrega.
 
