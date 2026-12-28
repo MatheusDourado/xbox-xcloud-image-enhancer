@@ -43,8 +43,9 @@ probe=r'''
  api.update({capture:'direct'});
  check(await until(()=>api.status.capture.active&&player.bxDirect?.rendered>0),'Direct capture starts with Fluidez on');
  const direct=await measure(3000);
- const leads=scheduled.filter(f=>f.clock==='frame'&&f.p!=null).map(f=>f.p-f.arrival);
+ const leads=scheduled.filter(f=>f.clock&&f.p!=null).map(f=>f.p-f.arrival);
  check(leads.length>40&&leads.filter(v=>Math.abs(v-3)<1e-6).length<leads.length/2,`Pacer schedules direct frames after the switch (${leads.filter(v=>Math.abs(v-3)<1e-6).length} of ${leads.length} at arrival + 3 ms)`);
+ {const clocks=[...new Set(scheduled.filter(f=>f.clock).map(f=>f.clock))];check(clocks.length===1&&clocks[0]===(player.bxDirect.rtpMs===null?'frame':'direct-rtp'),`Direct capture keeps one clock, the RTP time when the browser gives it (${clocks})`);}
  check(direct.rendered>=direct.produced*.9,`Direct capture renders every decoded frame (${direct.rendered} of ${direct.produced})`);
  check(direct.rendered/direct.produced>viaVideo.rendered/viaVideo.produced+.15,`More frames than the video path (${direct.rendered}/${direct.produced} vs ${viaVideo.rendered}/${viaVideo.produced})`);
  check(api.status.fluidity&&api.status.pacing&&api.status.origin.missed===null,'Pacer runs on capture timestamps; video-element skips no longer apply');

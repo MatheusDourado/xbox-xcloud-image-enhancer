@@ -84,7 +84,7 @@ Arquivo `bx-v<versão>-diagnostics-<timestamp>.json` (hoje `bx-v10.1.2-diagnosti
     - intervalos que atravessam a página oculta (troca de app) ficam de fora;
     - `display`: entre os fins de submissão de quadros novos ao canvas;
     - `arrival`: entre quadros chegando ao tratamento (veja `origin.arrivalNetwork`);
-    - `server`: entre os tempos de captura no servidor (RTP no vídeo, timestamp do `VideoFrame` na captura direta);
+    - `server`: entre os tempos de captura no servidor (RTP no vídeo e na captura direta; sem `rtpTimestamp` no `VideoFrame`, o timestamp do quadro, que segue a entrega);
     - `wait`: espera de cada quadro na Fluidez;
     - `cpu`: tempo na thread principal de cada quadro tratado (`updateFrame` ou `renderDirect`, da entrada até depois de publicar o estado), só com a medição ativa;
     - `late`: fim do processamento menos o `expectedDisplayTime` do quadro (metadados do `requestVideoFrameCallback`), ou seja, quanto o tratamento terminou depois da exibição prevista do quadro de vídeo. O callback do rVFC roda no passo de renderização da vsync prevista ou da seguinte, então a série fica em ≈ 0 ou ≈ um intervalo de vsync (16,7 ms a 60 Hz) e cresce quando a thread principal atrasa; leia a cauda superior (p95/p99/`maxMs`). Negativo só se o processamento terminou antes da exibição prevista. Só no caminho de vídeo, com a medição ativa;

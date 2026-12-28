@@ -963,9 +963,9 @@
   "en": "Steady pacing.",
   "es": "Ritmo estable."
  },
- "Ritmo fixo de 30/60 FPS; corrige também jogo/servidor irregular. Um pouco mais de espera.": {
-  "en": "Fixed 30/60 FPS pacing; also fixes an uneven game/server. A bit more wait.",
-  "es": "Ritmo fijo de 30/60 FPS; corrige también juego/servidor irregular. Algo más de espera."
+ "Ritmo fixo de 30/60 FPS. Segura cerca de 1 quadro para esconder atrasos da rede e do servidor; o controle responde um pouco mais tarde.": {
+  "en": "Fixed 30/60 FPS pacing. Holds about 1 frame to hide network and server delays; the controller responds slightly later.",
+  "es": "Ritmo fijo de 30/60 FPS. Retiene cerca de 1 cuadro para ocultar retrasos de la red y del servidor; el control responde un poco más tarde."
  },
  "Ritmo oscilando.": {
   "en": "Pacing fluctuating.",
@@ -1203,9 +1203,9 @@
   "en": "Stutters",
   "es": "Tirones"
  },
- "Usa a Equilibrada e passa sozinha para a Máxima quando o jogo/servidor fica irregular; volta quando estabiliza.": {
-  "en": "Uses Balanced and switches to Maximum by itself when the game/server becomes irregular; switches back once it is steady.",
-  "es": "Usa Equilibrada y pasa sola a Máxima cuando el juego/servidor se vuelve irregular; vuelve cuando se estabiliza."
+ "Usa a Máxima a 30 FPS ou quando o jogo/servidor fica irregular; a 60 FPS estável, usa a Equilibrada.": {
+  "en": "Uses Maximum at 30 FPS or when the game/server becomes irregular; at a steady 60 FPS it uses Balanced.",
+  "es": "Usa Máxima a 30 FPS o cuando el juego/servidor se vuelve irregular; a 60 FPS estables usa Equilibrada."
  },
  "Usar Auto": {
   "en": "Use Auto",

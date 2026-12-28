@@ -97,3 +97,28 @@ test('a renderer switch drops the temporal history of the engine that takes over
 test('no Better xCloud preferences in the API or the support summary',()=>{const {context}=load(null);context.screen={width:1080,height:2400};const a=context.window.BxImageFilter;
  assert.equal(a.nativePref,undefined);assert.equal(a.mountControls,undefined);assert.equal(JSON.parse(a.configText()).betterXcloud,undefined);});
 test('saved Nativo loads as CAS',()=>{assert.equal(load('{"sharpening":"native"}').context.window.BxImageFilter.settings.sharpening,'cas');});
+
+// v11.0.2: direct capture paces on the frames' RTP time. VideoFrame.timestamp follows the delivery, not the server.
+async function directRun(rtpOf){
+ const {context,player}=load(null),api=context.window.BxImageFilter,added=[];let now=0,deliver;
+ const track={readyState:'live',clone:()=>({stop(){}}),stop(){}};
+ Object.assign(context,{performance:{now:()=>now},screen:{height:96},requestAnimationFrame:()=>1,cancelAnimationFrame(){},VideoFrame:class{},
+  MediaStreamTrackProcessor:class{constructor(){this.readable={getReader:()=>({read:()=>new Promise(r=>{deliver=r;}),cancel:async()=>{}})};}}});
+ const create=context.BxRestoration.createPacer;context.BxRestoration.createPacer=mode=>{const p=create(mode),add=p.add;p.add=f=>{added.push(f);return add(f);};return p;};
+ const engine={frames:0,budget:{revision:0,cuts:[]},ext:true,outputSize:()=>({width:128,height:96}),render(){this.frames++;return true;},present:()=>true,resetHistory(){},releasePaced(){},diagnostics:{interval(){},dropped(){}}};
+ Object.assign(player,{bxEngine:engine,bxRender:engine,gl:{useProgram(){},isContextLost:()=>false,getError:()=>0,NO_ERROR:0},$canvas:{width:128,height:96},$video:{width:128,height:96,srcObject:{getVideoTracks:()=>[track]}},targetFps:60});
+ Object.assign(api.settings,{fluidity:'max',capture:'direct'});player.updateFrame();added.length=0;// The video path draws until the first direct frame.
+ // The server is steady (RTP); delivery, and with it the frame timestamp, swings by up to 12 ms.
+ for(let n=0;n<120;n++){now=1000+n*1000/30+n*7%13;const rtpTimestamp=rtpOf(n);deliver({done:false,value:{displayWidth:128,displayHeight:96,timestamp:now*1000,metadata:()=>({rtpTimestamp}),close(){}}});await new Promise(setImmediate);}
+ return {added,server:player.bxTiming.server.map(e=>e[1]).filter(v=>v!==null)};}
+const rtpAt=n=>(0xFFFFF000+n*3000)>>>0;// 90 kHz, wrapping around 32 bits
+test('direct capture paces and grades the server on the RTP time of the frames',async()=>{
+ const {added,server}=await directRun(rtpAt);assert.equal(added.length,120);assert.equal(new Set(added.map(f=>f.clock)).size,1);
+ assert.ok(!['frame','rtp',undefined].includes(added[0].clock),'a clock of its own: '+added[0].clock);
+ for(let n=1;n<120;n++)assert.ok(Math.abs(added[n].rtp-added[n-1].rtp-1000/30)<1e-6);assert.ok(server.length>50&&server.every(v=>Math.abs(v-1000/30)<1e-6));});
+test('without the RTP time direct capture keeps the frame timestamp',async()=>{
+ const {added}=await directRun(()=>undefined);assert.ok(added.every(f=>f.clock==='frame'));assert.ok(Math.abs(added[5].rtp-(1000+5*1000/30+35%13))<1e-6);});
+test('a frame without RTP time does not switch clocks; losing it for good goes back to the frame timestamp',async()=>{
+ const one=await directRun(n=>n%10===5?undefined:rtpAt(n));assert.equal(new Set(one.added.map(f=>f.clock)).size,1);
+ for(let n=1;n<120;n++)assert.ok(one.added[n].rtp>one.added[n-1].rtp,'the clock never goes back');assert.ok(one.server.every(v=>Math.abs(v-1000/30)<1e-6),'an estimated time is not a server interval');
+ const gone=await directRun(n=>n<40?rtpAt(n):undefined),clocks=gone.added.map(f=>f.clock);assert.equal(clocks[119],'frame');assert.equal(clocks.filter((c,i)=>i&&c!==clocks[i-1]).length,1,'one switch');assert.ok(Math.max(...gone.server)<100,'no interval across the two clocks');});

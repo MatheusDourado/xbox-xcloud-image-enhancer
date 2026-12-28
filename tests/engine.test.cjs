@@ -624,6 +624,13 @@ test('Fluidez Auto: Máxima after 2 s of irregular server cadence, back to Equil
  assert.equal(at(1,15000),'balanced','steady for 10 s');
  assert.equal(at(null,16000),'balanced');assert.equal(at(5,16100),'balanced');assert.equal(at(NaN,17000),'balanced');assert.equal(at(5,18200),'balanced','no reading restarts the timer');
 });
+test('Fluidez Auto: Máxima after 2 s at 30 FPS even when steady; 60 FPS steady stays Equilibrada',()=>{
+ const a=api(),run=(f,mean,dev,from,to)=>{let m;for(let t=from;t<=to;t+=250)m=f.update(dev,mean,t);return m;};
+ const f=a.createAutoFluidity();assert.equal(run(f,1000/30,.5,0,1750),'balanced');assert.equal(f.update(.5,1000/30,2000),'max');
+ assert.equal(run(f,1000/30,.5,2250,60000),'max','a steady 30 FPS keeps the Máxima');
+ assert.equal(run(f,1000/60,.5,60250,70000),'max');assert.equal(f.update(.5,1000/60,70250),'balanced','60 FPS and steady for 10 s');
+ assert.equal(run(a.createAutoFluidity(),1000/60,.5,0,60000),'balanced');
+});
 // Audit 10.2.4 E1: frames sent to the GPU and not finished yet. A fence per render(), read without blocking;
 // with two still on the GPU the engine reports busy, so the adapter does not queue a third.
 function fenceGl(){const base=renderGl(),fences=[],deleted=[];let lost=false;return {fences,deleted,lose(){lost=true;},gl:new Proxy(base,{get(t,k){

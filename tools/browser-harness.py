@@ -173,8 +173,10 @@ probe=r'''
   {const g=player.gl,t=player.bxEngine.targets[player.bxTiming.shown],px=t.fp?new Float32Array(4):new Uint8Array(4);g.bindFramebuffer(g.FRAMEBUFFER,t.fbo);g.readPixels(10,10,1,1,g.RGBA,t.fp?g.FLOAT:g.UNSIGNED_BYTE,px);g.bindFramebuffer(g.FRAMEBUFFER,null);if(t.fp)px[0]*=255;
    check(t&&t.final&&t.final.w===player.$canvas.width&&t.final.h===player.$canvas.height&&px[0]>10,'Presented frame holds the processed image at canvas size');}
   const textures=pacedTargets.map(name=>player.bxEngine.targets[name].texture);
-  BxImageFilter.settings.fluidity='max';adapterInput.currentTime+=.033;player.updateFrame();
-  check(player.bxTiming.pacer.mode==='max'&&textures.every(tex=>player.gl.isTexture(tex)),'Changing pacing mode preserves live WebGL textures');
+  const pacerBefore=player.bxTiming.pacer;BxImageFilter.settings.fluidity='max';adapterInput.currentTime+=.033;player.updateFrame();
+  {const st=BxImageFilter.status,fl=st.fluidity,grade=(mode,extraMs)=>{st.fluidity={mode,extraMs,dropped:0,auto:false};return BxImageFilter.ui.snapshot().gWait;};
+   check(grade('max',38)==='good'&&grade('max',70)==='bad'&&grade('balanced',38)==='bad','The wait the Máxima holds on purpose is not graded as a problem');st.fluidity=fl;}
+  check(player.bxTiming.pacer===pacerBefore&&player.bxTiming.pacer.mode==='max'&&textures.every(tex=>player.gl.isTexture(tex)),'Changing pacing mode preserves live WebGL textures');
   BxImageFilter.settings.fluidity='off';adapterInput.currentTime+=.033;player.updateFrame();
   check(!player.bxTiming.pacer&&!Object.keys(player.bxEngine.targets).some(n=>n.startsWith('paced')),'Turning Fluidez off releases its textures and loop');
   const copyButton=[...menu2.querySelectorAll('button')].find(b=>b.textContent==='Copiar configuração');copyButton.click();await new Promise(r=>setTimeout(r,200));

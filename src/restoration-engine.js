@@ -344,13 +344,13 @@
   // ideal 30/60 FPS grid that follows the capture clock's drift but not its jitter, also evening out
   // an irregular game/server cadence, plus a fixed slack and frames held for whole display refreshes
   // (docs/superpowers/specs/2026-12-28-ritmo-constante-design.md). Without RTP times, both use the grid on arrival times.
-  // Fluidez Auto: Equilibrada while the server cadence is steady, Máxima while it is irregular. Same limits as the panel's
-  // server grade: deviation of the server interval above 18% of its mean for 2 s switches to Máxima; at or below 8% for
-  // 10 s switches back. The server clock does not depend on the pacer, so the switch cannot feed itself.
+  // Fluidez Auto: Máxima at 30 FPS (mean server interval of 25 ms or more: there each late frame costs the most) and while
+  // the server cadence is irregular, Equilibrada at a steady 60. Same limits as the panel's server grade: deviation of the
+  // server interval above 18% of its mean, or 30 FPS, for 2 s switches to Máxima; 60 FPS at or below 8% for 10 s switches back. The server clock does not depend on the pacer, so the switch cannot feed itself.
   function createAutoFluidity({up=2000,down=10000}={}){let mode='balanced',since=null;
     return {get mode(){return mode;},update(deviationMs,meanMs,now){
       if(!Number.isFinite(deviationMs)||!(meanMs>0)){since=null;return mode;}
-      const leave=mode==='balanced'?deviationMs>.18*meanMs:deviationMs<=.08*meanMs;
+      const leave=mode==='balanced'?meanMs>=25||deviationMs>.18*meanMs:meanMs<25&&deviationMs<=.08*meanMs;
       if(!leave){since=null;return mode;}
       since??=now;
       if(now-since>=(mode==='balanced'?up:down)){mode=mode==='balanced'?'max':'balanced';since=null;}
@@ -380,8 +380,8 @@
       }else if(deltas.length>=5){const m=[...deltas].sort((a,b)=>a-b)[deltas.length>>1];cadence=Math.abs(m-1000/30)<2?1000/30:Math.abs(m-1000/60)<1?1000/60:m;}}
     // Sets f.p, the frame's display time, from its clock (RTP, frame or arrival) plus the transit delay.
     function schedule(f){
-      // Clocks: 'rtp' (rVFC RTP times, from 0), 'frame' (VideoFrame times, monotonic since boot) or
-      // 'arrival'. A change of clock, or a jump of more than a second (stall, RTP restart), restarts the
+      // Clocks: 'rtp' (rVFC RTP times, from 0), 'direct-rtp' (the same from direct-capture frames, with its own 0),
+      // 'frame' (VideoFrame times, which follow the delivery) or 'arrival'. A change of clock, or a jump of more than a second (stall, RTP restart), restarts the
       // clock-relative state; lastP keeps the display order.
       const kind=f.rtp==null?'arrival':f.clock||'rtp',ref=f.rtp??f.arrival;
       if(kind!==clock||lastRef!==null&&(ref<lastRef||ref-lastRef>1000)){clock=kind;lastRef=null;restart();}
@@ -825,9 +825,8 @@
       else this.draw('copy',null,t.w,t.h,{source:t.texture});gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.bindVertexArray(null);gl.activeTexture(gl.TEXTURE0);
       // Audit C09: the frame on screen now (its segment receives the display/wait intervals).
       this.diagnostics.presented(t.ticket);this.lastPresented=t.ticket;return true;}
-    // Frees the 'paced' slots, discarding their frames; keepTargets only closes their pending query and ticket.
-    releasePaced(keepTargets=false){const gl=this.gl;for(const [name,t] of Object.entries(this.targets))if(name.startsWith('paced')){
-      if(keepTargets){this.flushSlot(t);continue;}
+    // Frees the 'paced' slots, discarding their frames.
+    releasePaced(){const gl=this.gl;for(const [name,t] of Object.entries(this.targets))if(name.startsWith('paced')){
       if(t.pendingQuery)this.dropQuery(t.pendingQuery);this.diagnostics.discarded(t.ticket);gl.deleteTexture(t.texture);gl.deleteFramebuffer(t.fbo);delete this.targets[name];}}
     // Drops the temporal history so the next frame starts without it.
     resetHistory(){this.previous=null;}
