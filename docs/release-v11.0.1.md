@@ -14,13 +14,12 @@ Um userscript, `xcloud-enhanced.user.js` (`11.0.1`), e o app Android `11.0.1` (c
 - **Fluidez com captura direta, na reconexão:** se o site trocar o stream no mesmo vídeo, a captura passa para o stream novo. Antes, podia continuar mostrando o antigo ou ficar desligada até você mudar a configuração.
 - **WebGPU com captura direta:** a imagem não congela mais quando só o WebGL2 perde a GPU.
 - **Escolher WebGPU enquanto o WebGL2 está sem GPU** traz o tratamento de volta.
-- **Fluidez:** trocar de renderizador ou de resolução de saída não deixa mais a tela vazia até o quadro seguinte.
+- **Fluidez:** trocar de renderizador ou de resolução de saída não deixa mais a tela vazia até o quadro seguinte. Restam casos raros, durante uma falha da GPU: um quadro vazio se o WebGPU falhar ou se o WebGL2 voltar com o WebGPU ligado, e até 2 segundos em branco ao trocar do WebGPU para um WebGL2 ainda sem GPU.
 
 Os filtros, os valores padrão e os shaders são os mesmos da v11.0.0.
 
-Medido em jogo real no Mac (Forza Horizon 5), com a perda da GPU provocada: o vídeo original apareceu em cerca de 1,3 s e, com a GPU de volta, o tratamento voltou em cerca de 0,8 s. Os outros itens foram verificados em navegador automatizado.
+Medido em jogo real no Mac (Forza Horizon 5), com a perda da GPU provocada: o vídeo original apareceu em cerca de 1,3 s e, com a GPU de volta, o tratamento voltou em menos de 1 s. Escolher WebGPU durante a perda trouxe o tratamento de volta em 0,1 s com captura direta e em 0,6 s pelo caminho de vídeo. A captura direta também seguiu funcionando quando o stream foi trocado no mesmo vídeo. O intervalo entre quadros ficou no nível da v11.0.0. Os outros itens foram verificados em navegador automatizado.
 
 Ainda sem medição:
 - Poco F7 e o app Android (WebView);
-- uma perda real da GPU, e com que frequência ela acontece no uso normal;
-- a escolha do WebGPU durante a perda, em jogo real.
+- uma perda real da GPU, e com que frequência ela acontece no uso normal.
