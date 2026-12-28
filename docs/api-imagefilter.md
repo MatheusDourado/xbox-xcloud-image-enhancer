@@ -14,10 +14,10 @@ Objeto vivo, normalizado por `BxRestoration.normalize` (`src/restoration-engine.
 | `cleanup`, `deband`, `chroma`, `detail`, `temporal`, `antialias`, `neural` | 0–1 | Compressão, Degradês, Cor nas bordas, Detalhe, Estabilidade em movimento, Antialiasing, Reconstrução neural. A Estabilidade (`temporal`) mistura cada pixel com o histórico na mesma posição, sem busca de movimento, e desliga onde a média local muda (movimento, corte, luz). Com filtros espaciais, ela roda dentro do passe `spatial` (spec `docs/superpowers/specs/2026-11-29-temporal-estavel-design.md`) |
 | `adaptive` | booleano | Adaptar limpeza/degradês/detalhe à compressão (QP; sem QP no navegador, estimada pela taxa de bits) |
 | `output` | `auto`, `native`, `1440`, `2160` | Resolução de saída |
-| `fluidity` | `off`, `balanced`, `max`, `auto` | Fluidez (ritmo de exibição). `auto` usa `balanced` e passa para `max` enquanto o ritmo do servidor oscila (`status.fluidity.mode` diz qual está valendo) |
+| `fluidity` | `off`, `balanced`, `max`, `auto` | Fluidez (ritmo de exibição). `auto` usa `max` a 30 FPS ou enquanto o ritmo do servidor oscila, e `balanced` a 60 FPS estáveis (`status.fluidity.mode` diz qual está valendo) |
 | `capture` | `video`, `direct` | Origem dos quadros com Fluidez ligada: elemento de vídeo ou direto do decodificador |
 | `smoothing` | 0, 17, 33, 50 | Suavidade (alvo do buffer WebRTC, ms) |
-| `gpuBudget` | 0, 3, 6, 10 | Adaptar acima de N ms (0 = manter tudo) |
+| `gpuBudget` | 0, 3, 6, 10 | Adaptar acima de N ms a 60 FPS; a 30 FPS o limite dobra (0 = manter tudo) |
 | `spatialMode` | `selective`, `legacy` | Limpeza espacial |
 | `hud` | `off`, `compact`, `full` | Indicadores durante o jogo |
 | `hudPosition` | `top-left`, `top-right`, `bottom-left`, `bottom-right` | Canto do HUD |
@@ -44,6 +44,7 @@ Objeto vivo, normalizado por `BxRestoration.normalize` (`src/restoration-engine.
 - `gpuP95` (ms ou `null`), `measurement` (`gpu` ou `cadence`), `adaptation` (motivo da última redução automática).
 - `busySkipped` — quadros deixados sem tratamento desde o carregamento porque a GPU ainda tinha 2 quadros em voo (`BxRestoration.MAX_IN_FLIGHT`): a fila não cresce, a cadência mostrada cai e o orçamento se adapta (auditoria 10.2.4, E1). Os dois motores expõem `busy()` e `inFlight`.
 - `cuts` — todas as reduções do orçamento atual, em ordem: `{step (temporal|output|antialias|neural|deband|cleanup|enhance), reason, revision, at, source (timer|cadence)}`. Um corte posterior não esconde mais os anteriores (auditoria C02).
+- `gpuLimit` — limite de GPU em uso, em ms: o ajuste, ou o dobro com o stream a 30 FPS; `0` quando desligado, `null` antes do primeiro quadro. Os cortes recomeçam quando a faixa muda (3 s seguidos até 36 FPS ou a partir de 42; entre os dois, a faixa fica como estava).
 - `effective` — o que o último quadro realmente rodou, tirado do mesmo plano que desenha (`BxRestoration.planEffective`): `{mode, neural, temporal, antialias, antialiasPath ('separate' depois do temporal, 'fused' no passe espacial, null), cleanup, deband, debandTaps, chroma, detail, scaler, final, requested: {...valores pedidos}, cuts: {temporal, antialias, neural, deband, cleanup, enhance, output}, revision}`. As forças já incluem a adaptação à compressão e o orçamento. O painel marca **Cortado** nos sliders de Antialiasing e Estabilidade e há avisos `aa-cut`/`temporal-cut`.
 - `neural` — estado da Reconstrução neural no motor que desenha: `off` (valor 0 ou Comparação fora de Tratada), `running`, `no-float` (sem `EXT_color_buffer_float`: a rede nunca roda), `cut` (desligada pela redução automática de GPU). Em `no-float` e `cut` há um aviso (`neural-float`, `neural-cut`).
 - `gpuEstimate` — sem cronômetro de GPU (`measurement: 'cadence'`, ex.: WebView do Android): `{p50, p95, count, fenceScope}` em ms, do início do tratamento até o marcador inserido na fila da GPU (fence a cada 0,5 s, últimos 30). É um limite superior (inclui trabalho na fila), só para exibição; a redução automática continua pela cadência. `null` com cronômetro ou antes da primeira leitura.
@@ -51,7 +52,7 @@ Objeto vivo, normalizado por `BxRestoration.normalize` (`src/restoration-engine.
 - `intervals` — intervalos entre envios de quadros ao canvas (ms), últimos 240, para gráficos.
 - `intervalsTotal` — contador monotônico de intervalos registrados (muda a cada quadro exibido; serve de assinatura para redesenhar gráficos).
 - `origin` — `{server, arrival}` (como `pacing`), `arrivalNetwork`, `presented`, `missed` (quadros pulados antes do tratamento em 2 s). No caminho de vídeo, `server` usa pares consecutivos e exige pelo menos três intervalos válidos e 75% de cobertura. Na captura direta sem `VideoFrame.metadata().receiveTime`, `arrival` é a entrega do quadro ao script (inclui decodificação e atrasos da thread principal) e `arrivalNetwork` é `false`: o painel não o classifica como rede.
-- `fluidity` — `{mode, extraMs, dropped}` ou `null`.
+- `fluidity` — `{mode, auto, extraMs, dropped, clock}` ou `null`. `clock` é o relógio que marca o ritmo: `direct-rtp` (hora do servidor nos quadros da captura direta, só na Máxima), `rtp` (a mesma hora, pelo caminho do vídeo), `frame` (`VideoFrame.timestamp`, que segue a entrega), `arrival` (hora de chegada) ou `null` antes do primeiro quadro.
 - `capture` — `{active, frames, reason}`: captura direta em uso, quadros recebidos dela, motivo de fallback.
 - `smoothing` — `{requestedMs, state, ...}` (`waiting`, `unsupported`, `requested`, `partial`, `error`).
 - `net` — `{codec, profile, fpsReceived, decoder (hardware|software|unknown), implementation, decodeMs, bufferMs, rttMs, bitrateMbps, lossPct, qp, frames, framesDropped, freezes, width, height, bitsPerPixel}` ou `null`. `qp` é `null` quando o navegador não informa `qpSum`; `bitsPerPixel` são os bits codificados por pixel de cada quadro no último segundo.
@@ -84,7 +85,7 @@ Arquivo `bx-v<versão>-diagnostics-<timestamp>.json` (hoje `bx-v10.1.2-diagnosti
     - intervalos que atravessam a página oculta (troca de app) ficam de fora;
     - `display`: entre os fins de submissão de quadros novos ao canvas;
     - `arrival`: entre quadros chegando ao tratamento (veja `origin.arrivalNetwork`);
-    - `server`: entre os tempos de captura no servidor (RTP no vídeo, timestamp do `VideoFrame` na captura direta);
+    - `server`: entre os tempos de captura no servidor (RTP no vídeo e na captura direta; sem `rtpTimestamp` no `VideoFrame`, o timestamp do quadro, que segue a entrega);
     - `wait`: espera de cada quadro na Fluidez;
     - `cpu`: tempo na thread principal de cada quadro tratado (`updateFrame` ou `renderDirect`, da entrada até depois de publicar o estado), só com a medição ativa;
     - `late`: fim do processamento menos o `expectedDisplayTime` do quadro (metadados do `requestVideoFrameCallback`), ou seja, quanto o tratamento terminou depois da exibição prevista do quadro de vídeo. O callback do rVFC roda no passo de renderização da vsync prevista ou da seguinte, então a série fica em ≈ 0 ou ≈ um intervalo de vsync (16,7 ms a 60 Hz) e cresce quando a thread principal atrasa; leia a cauda superior (p95/p99/`maxMs`). Negativo só se o processamento terminou antes da exibição prevista. Só no caminho de vídeo, com a medição ativa;

@@ -5,7 +5,7 @@
 // every action a <button>; nothing uses <select> or <svg>.
 (() => {
  const api = window.BxImageFilter, settings = api.settings, status = api.status, doc = document;
- const VERSION = 'v11.0.1';
+ const VERSION = 'v11.0.2';
  // True for a finite number (rejects null, NaN, Infinity and non-numbers).
  const num = v => typeof v === 'number' && Number.isFinite(v);
  const t = globalThis.BxI18n?.t || ((s, ...a) => s.replace(/\{(\d)\}/g, (m, i) => a[i] ?? m));
@@ -53,7 +53,8 @@
    case 'p95': return lo(1.25 * T, 1.6 * T);
    case 'count': return lo(0, 2);
    case 'drops': return lo(0, 5);
-   case 'wait': return lo(.5 * T, T);
+   // The Máxima holds about one 30 FPS frame on purpose, and up to 64 ms while late frames repeat.
+   case 'wait': return c.max ? lo(45, 70) : lo(.5 * T, T);
    case 'rtt': return lo(50, 100);
    case 'buffer': { const r = c.r || 0; return lo(Math.max(40, r + 15), Math.max(60, r + 40)); }
    case 'decode': return lo(9, 12);
@@ -199,11 +200,11 @@
   s.missed = o && num(o.missed) ? o.missed : null;
   s.gMiss = s.missed === null ? (s.direct ? 'good' : 'none') : grade('count', s.missed);
   s.gSrv = grade('dev', o?.server?.deviationMs, s); s.gArr = o && o.arrivalNetwork === false ? 'none' : grade('dev', o?.arrival?.deviationMs, s);
-  s.gWait = fl ? grade('wait', fl.extraMs, s) : 'none';
+  s.gWait = fl ? grade('wait', fl.extraMs, {T, max: fl.mode === 'max'}) : 'none';
   s.gRtt = grade('rtt', lat.rtt); s.gBuf = grade('buffer', lat.buffer, {r: settings.smoothing}); s.gDec = grade('decode', lat.decode);
   s.gDecoder = grade('decoder', n?.decoder); s.gTotal = grade('total', lat.total);
   s.gpu = on && status.measurement === 'gpu' && num(status.gpuP95) ? status.gpuP95 : null;
-  s.L = settings.gpuBudget || 10; s.gGpu = grade('gpu', s.gpu, {L: s.L});
+  s.L = (on ? status.gpuLimit : settings.gpuBudget) || 10; s.gGpu = grade('gpu', s.gpu, {L: s.L});
   s.gpuEst = on && status.measurement !== 'gpu' && num(status.gpuEstimate?.p95) ? status.gpuEstimate.p95 : null; s.gGpuEst = grade('gpu-est', s.gpuEst, {T});
   s.gpuShow = s.gpu !== null ? s.gpu : s.gpuEst; s.gGpuShow = s.gpu !== null ? s.gGpu : s.gGpuEst;
   // GPU load in percent: the whole GPU when the app can read it; otherwise the treatment's measured GPU time against
@@ -806,8 +807,8 @@
   const flu = choice({key: 'fluidity', label: t('Fluidez'), opts: [['off', t('Desligada')], ['balanced', t('Equilibrada')], ['max', t('Máxima')], ['auto', 'Auto']], hint: v => t(({
    off: 'Exibe cada quadro assim que chega: menor latência; o ritmo segue a rede.',
    balanced: 'Exibe no ritmo do servidor e corrige a oscilação da rede e da decodificação. Acrescenta poucos ms de espera.',
-   max: 'Ritmo fixo de 30/60 FPS; corrige também jogo/servidor irregular. Um pouco mais de espera.',
-   auto: 'Usa a Equilibrada e passa sozinha para a Máxima quando o jogo/servidor fica irregular; volta quando estabiliza.'})[v] || '')});
+   max: 'Ritmo fixo de 30/60 FPS. Segura cerca de 1 quadro a 30 FPS e 2 a 60 para esconder atrasos da rede e do servidor; o controle responde um pouco mais tarde.',
+   auto: 'Usa a Máxima a 30 FPS ou quando o jogo/servidor fica irregular; a 60 FPS estável, usa a Equilibrada.'})[v] || '')});
   els.capture = choice({key: 'capture', label: t('Captura de quadros'), opts: [['video', t('Vídeo')], ['direct', t('Direta')]], hint: v => t(v === 'direct'
    ? 'Recebe cada quadro direto do decodificador: evita quadros pulados.' : 'Lê os quadros do elemento de vídeo (mais compatível).')});
   els.captureOut = out('capture'); els.capture.row.append(els.captureOut);
@@ -878,7 +879,7 @@
   const budgetOrder = 'desliga nesta ordem: estabilidade, saída, antialiasing, neural, degradês, limpeza, detalhe.';
   els.budget = choice({key: 'gpuBudget', label: t('Aliviar GPU acima de'), opts: [[3, '3 ms'], [6, '6 ms'], [10, '10 ms'], [0, t('Nunca')]], hint: v => v !== 0 && status.measurement === 'cadence' && api.active
    ? t('Sem cronômetro de GPU neste navegador, 3, 6 e 10 ms se comportam igual: a redução segue a cadência (quadros na tela × recebidos) e só Nunca a desliga. Quando reduz, {0}', t(budgetOrder))
-   : t(({3: 'Corta etapas cedo; prioriza a fluidez.', 6: 'Equilíbrio padrão.', 10: 'Mantém mais etapas; risco de queda de quadros.', 0: 'Nunca reduz o tratamento automaticamente.'})[v] || '') + ' ' + t('Acima do limite (p95) {0}', t(budgetOrder))});
+   : t(({3: 'Corta etapas cedo; prioriza a fluidez.', 6: 'Equilíbrio padrão.', 10: 'Mantém mais etapas; risco de queda de quadros.', 0: 'Nunca reduz o tratamento automaticamente.'})[v] || '') + ' ' + t('Acima do limite (p95) {0}', t(budgetOrder)) + (v === 0 ? '' : ' ' + t('O limite vale para 60 FPS e dobra a 30 FPS.'))});
   const budget = els.budget;
   els.gpuText = h('b'); els.gpuFill = h('i', {class: 'bxif-meter-fill'}); els.gpuTick = h('span', {class: 'bxif-meter-pos'}, h('i', {class: 'bxif-meter-tick'}));
   els.gpuMeter = h('div', {class: 'bxif-meter bxif-x'}, els.gpuFill, h('span', {class: 'bxif-meter-clip'}, els.gpuTick));
@@ -1201,7 +1202,7 @@
  }
  // Updates section 04: GPU meter (timer or fence estimate), budget cuts, latency bar and stream stats.
  function updateDesempenho(s) {
-  const L = settings.gpuBudget || 10, gpuG = G('gpu', s.gGpu);
+  const L = s.L, gpuG = G('gpu', s.gGpu);
   els.budget.updateHint();
   // status.measurement starts as 'cadence' and is only known once a frame is published: before that, the neutral texts.
   setT(els.gpuCap, status.measurement === 'cadence' && s.on ? t('Tratamento (GPU ≈ fence, p95)') : t('Tratamento (GPU p95)'));
@@ -1295,7 +1296,7 @@
   if (S === 'bad') return {text: t('O jogo/servidor está irregular. A Fluidez Máxima uniformiza (com mais espera).'), g: 'ok', a: fl !== 'max' ? act(t('Usar Máxima'), e => commit('fluidity', 'max', e)) : null};
   if (arBad && dBad && fl === 'off') return {text: t('A rede está oscilando. A Fluidez Equilibrada corrige.'), g: 'ok', a: turnOn};
   if (arBad && fl !== 'off' && settings.smoothing === 0 && s.p.hitches >= 1) return {text: t('Chegada irregular mesmo com a Fluidez: mais buffer ajuda.'), g: 'ok', a: act(t('Suavidade 33 ms'), e => commit('smoothing', 33, e))};
-  if (fl !== 'off' && s.fl && num(s.fl.extraMs) && s.fl.extraMs > s.T)
+  if (fl !== 'off' && s.gWait === 'bad')
    return {text: t('Espera alta (+{0} ms).', fmtMs(s.fl.extraMs)) + (fl === 'max' ? ' ' + t('A Equilibrada espera menos.') : ''), g: 'ok', a: fl === 'max' ? act(t('Usar Equilibrada'), e => commit('fluidity', 'balanced', e)) : null};
   if (dBad && Ar === 'good') {
    if (fl === 'off') return {text: t('Oscilação no aparelho/tela. Ative a Fluidez.'), g: 'ok', a: turnOn};

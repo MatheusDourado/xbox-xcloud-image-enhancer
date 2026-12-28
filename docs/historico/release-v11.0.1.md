@@ -1,6 +1,6 @@
 # v11.0.1 — Vídeo original quando o tratamento perde a GPU
 
-Um userscript, `xcloud-enhanced.user.js` (`11.0.1`), e o app Android `11.0.1` (código 110001). [Versão anterior](historico/release-v11.0.0.md).
+Um userscript, `xcloud-enhanced.user.js` (`11.0.1`), e o app Android `11.0.1` (código 110001). [Versão anterior](release-v11.0.0.md).
 
 **Para atualizar:** instale o userscript novo por cima do anterior. No Android, o APK novo também instala por cima. As configurações salvas continuam.
 

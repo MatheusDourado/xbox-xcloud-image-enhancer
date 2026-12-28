@@ -4,7 +4,7 @@ Tratamento de imagem na GPU e stream em 1080p para o Xbox Cloud Gaming. Roda no 
 
 Projeto **não oficial**, sem vínculo com a Microsoft.
 
-**Versão atual: v11.0.1.** Veja [notas da v11.0.1](docs/release-v11.0.1.md) e baixe em [Releases](https://github.com/MatheusDourado/xbox-xcloud-image-enhancer/releases/latest).
+**Versão atual: v11.0.2.** Veja [notas da v11.0.2](docs/release-v11.0.2.md) e baixe em [Releases](https://github.com/MatheusDourado/xbox-xcloud-image-enhancer/releases/latest).
 
 ## O que faz
 
@@ -25,7 +25,7 @@ Projeto **não oficial**, sem vínculo com a Microsoft.
 
 ### Android
 
-1. Baixe `xcloud-imagefilter-11.0.1.apk` em [Releases](https://github.com/MatheusDourado/xbox-xcloud-image-enhancer/releases/latest) e instale. O APK não vem da Play Store, então o Android vai pedir para permitir a instalação.
+1. Baixe `xcloud-imagefilter-11.0.2.apk` em [Releases](https://github.com/MatheusDourado/xbox-xcloud-image-enhancer/releases/latest) e instale. O APK não vem da Play Store, então o Android vai pedir para permitir a instalação.
 2. Abra **xCloud Enhanced** (ícone de nuvem com controle). É um app WebView que abre o play.xbox.com com o script já carregado.
 
 Detalhes em [android/README.md](android/README.md).
@@ -67,8 +67,8 @@ Valem para o Poco F7 (Snapdragon 8s Gen 4, HyperOS), medido em [docs/medicoes/po
 | Estabilidade em movimento | Temporal experimental com busca de movimento; rejeita histórico ruim e cortes. |
 | Antialiasing | Suavização direcional de bordas antes da ampliação. Comece em 0–25%. |
 | Resolução de saída | Auto (altura física do vídeo na tela), Nativa, 1440p ou 2160p. Escalador EASU ou SGSR. |
-| Fluidez / Captura | Desligada, Equilibrada, Máxima ou Auto (troca sozinha entre Equilibrada e Máxima); origem pelo elemento de vídeo ou direto do decodificador. |
-| Aliviar GPU | Reduz etapas acima de 3, 6 (padrão) ou 10 ms; **Nunca** mantém tudo. |
+| Fluidez / Captura | Desligada, Equilibrada, Máxima ou Auto (Máxima a 30 FPS ou com o servidor irregular, Equilibrada a 60 FPS estáveis); origem pelo elemento de vídeo ou direto do decodificador. |
+| Aliviar GPU | Reduz etapas acima de 3, 6 (padrão) ou 10 ms a 60 FPS; a 30 FPS o limite dobra; **Nunca** mantém tudo. |
 | Renderizador | Auto (WebGL2), WebGL2 ou WebGPU (experimental, volta sozinho para o WebGL2). |
 | Comparação | Tratada, só nitidez (referência) ou vídeo original. |
 
@@ -112,7 +112,8 @@ Prioridades em [docs/historico/proxima-build.md](docs/historico/proxima-build.md
 
 | Versão | Destaques |
 | --- | --- |
-| [v11.0.1](docs/release-v11.0.1.md) | O vídeo original aparece se o tratamento perder a GPU, e o tratamento volta sozinho; a captura direta segue o stream novo na reconexão |
+| [v11.0.2](docs/release-v11.0.2.md) | Fluidez Máxima com folga fixa: um atraso da rede não tira mais o jogo do ritmo; Auto usa a Máxima a 30 FPS; o limite de GPU dobra a 30 FPS |
+| [v11.0.1](docs/historico/release-v11.0.1.md) | O vídeo original aparece se o tratamento perder a GPU, e o tratamento volta sozinho; a captura direta segue o stream novo na reconexão |
 | [v11.0.0](docs/historico/release-v11.0.0.md) | Sem o Better xCloud: um único userscript (`xcloud-enhanced.user.js`), player de canvas próprio, `www.xbox.com/play` leva ao `play.xbox.com` e o APK abre direto nele |
 | [v10.2.6](docs/historico/release-v10.2.6.md) | Estabilidade de vetor zero: menos tremido de textura com a câmera parada e temporal de 6,2 para 2,0 ms de GPU no Poco F7 |
 | [v10.2.5](docs/historico/release-v10.2.5.md) | Fila de GPU limitada a 2 quadros (frame time estável sob carga); temporal e AA separado no WebGPU |

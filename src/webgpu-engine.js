@@ -51,7 +51,7 @@
     constructor(device,context,format,options){
       this.device=device;this.context=context;this.format=format;this.options=options;this.diagnostics=options.diagnostics||R.createDiagnostics();this.budget=this.newBudget();
       this.frames=0;this.previous=null;this.floatTargets=true;this.fenceTiming=false;this.gpuEstimate=null;this.targets={};this.pipelines=new Map();this.jobs=new Map();this.failedVariants=new Set();
-      this.modules={};this.uniforms=new Map();this.failed=null;this.onfail=null;this.renderer='webgpu';
+      this.modules={};this.uniforms=new Map();this.failed=null;this.onfail=null;this.renderer='webgpu';this.rateBand=null;
       // flights: rendered frames ({at, done}) until the queue reports them done (busy(), audit 10.2.4 E1).
       this.flights=[];
       // Fused compute spatial pass for decoded frames (task 5), off unless options.compute: measured slower than
@@ -169,9 +169,11 @@
     finalPass(f,format){const name=f.name,p=this.ready(name,'tex',format,CONSTANTS[name]);return p;}
     // Packed uniform values of the frame's last pass for output size w x h.
     finalValues(f,w,h){return PACK[SHADER[f.name]]({...f.uniforms,filterId:f.filterId},w,h);}
+    // Fresh budget when the GPU limit in use changes (setting or rate band), as in the WebGL2 engine.
+    applyLimit(setting){const limit=R.gpuLimit(setting,this.rateBand);if(this.budget.limitMs!==limit){this.resetBudget();this.budget.limitMs=limit;}}
     // Output size after the GPU budget's reduction; also reconfigures the budget and reads finished timings.
     outputSize(w,h,settings){
-      if(this.budget.limitMs!==settings.gpuBudget){this.resetBudget();this.budget.limitMs=settings.gpuBudget;}
+      this.applyLimit(settings.gpuBudget);
       this.budget.configure(settings,h);this.poll();
       return R.outputSize(w,h,this.budget.outputFor(settings));
     }
@@ -203,7 +205,7 @@
       if(this.failed)return false;
       const s=R.normalize(rawSettings),w=source.videoWidth||source.displayWidth||source.width,h=source.videoHeight||source.displayHeight||source.height;
       if(!w||!h)return false;
-      if(this.budget.limitMs!==s.gpuBudget){this.resetBudget();this.budget.limitMs=s.gpuBudget;}
+      this.applyLimit(s.gpuBudget);
       this.budget.configure(s,h);this.poll();
       const plan=R.framePlan(s,this.budget,w,h,outW,outH,this.floatTargets,diagnostic);
       if(!R.rendererSupports(plan))return false;
@@ -295,9 +297,8 @@
         for(let y=0;y<h;y++)for(let x=0;x<w;x++)for(let c=0;c<4;c++)out[((h-1-y)*w+x)*4+c]=Math.round(Math.min(1,Math.max(0,f16(half[(y*row/2)+x*4+c])))*255);}
       else for(let y=0;y<h;y++){const a=src.subarray(y*row,y*row+w*4),o=(h-1-y)*w*4;out.set(a,o);if(bgra)for(let x=0;x<w;x++){const i=o+x*4,r=out[i];out[i]=out[i+2];out[i+2]=r;}}
       buf.unmap();buf.destroy();return out;}
-    // Drops the paced slots; with keepTargets, flushes their timings and keeps the textures.
-    releasePaced(keepTargets=false){for(const [name,t] of Object.entries(this.targets))if(name.startsWith('paced')){
-      if(keepTargets){this.flushSlot(t);continue;}
+    // Drops the paced slots.
+    releasePaced(){for(const [name,t] of Object.entries(this.targets))if(name.startsWith('paced')){
       t.pendingQuery=null;this.diagnostics.discarded(t.ticket);t.texture.destroy();delete this.targets[name];}}
     // Clears the previous frame (temporal history).
     resetHistory(){this.previous=null;}

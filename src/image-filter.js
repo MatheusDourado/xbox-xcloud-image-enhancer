@@ -36,6 +36,8 @@
   // and the GPU budget, the AA path, requested values and the budget's cuts) and every reduction of the current
   // budget in order ({step, reason, revision, source}); status.adaptation is only the last reason.
   effective:null,cuts:[],
+  // GPU limit in use, in ms (BxRestoration.gpuLimit): the setting, doubled while the stream runs at 30 FPS; 0 when off.
+  gpuLimit:null,
   // Audit 10.2.4 E1: frames left untreated because two were still on the GPU (engine.busy), since the page loaded.
   busySkipped:0};
  let activeEngine=null,activePlayer=null;
@@ -149,7 +151,7 @@
   const pc=peer();
   // A new session starts from scratch: no deltas or QP level carried over from the previous game.
   if(pc!==telemetryPeer){telemetryPeer=pc;lastRtp=null;telemetryIdentity=null;status.net=null;status.adaptive=null;bppSamples=[];}
-  if(!pc?.getStats||telemetryBusy||!(api.panelOpen||settings.hud!=='off'||settings.adaptive||api.measuring||activeEngine&&!activeEngine.ext)){updateWarnings();return;}
+  if(!pc?.getStats||telemetryBusy||!(api.panelOpen||settings.hud!=='off'||settings.adaptive||api.measuring||activeEngine&&(!activeEngine.ext||settings.gpuBudget>0))){updateWarnings();return;}
   telemetryBusy=true;
   try{let rtp=null,rtt=null;const stats=await BxRestoration.readStats(pc);
    if(peer()!==pc)return;
@@ -251,7 +253,7 @@
  // Creates player.bxTiming and the rVFC callback that records presented, server and arrival times.
  function startTiming(player){
   if(player.bxTiming)return;
-  const t=player.bxTiming={server:[],arrival:[],display:[],presentedLog:[],clock:BxRestoration.createRtpClock(),pendingRtp:null,metaId:null,raf:null,pacer:null,shown:null,vfAt:null,vfExpected:null,vfPresentation:null,vfReceive:null};
+  const t=player.bxTiming={server:[],arrival:[],display:[],presentedLog:[],clock:BxRestoration.createRtpClock(),pendingRtp:null,unknown:0,metaId:null,raf:null,pacer:null,shown:null,vfAt:null,vfExpected:null,vfPresentation:null,vfReceive:null};
   const video=player.$video;if(!video?.requestVideoFrameCallback)return;
   // Registered before the player's own draw callback, so a frame's metadata usually comes first;
   // attach() covers the opposite order.
@@ -272,43 +274,52 @@
   };
   t.metaId=video.requestVideoFrameCallback(onMeta);
  }
- // Server and arrival intervals for the measurement, from the frames reaching the treatment.
+ // Server and arrival intervals for the measurement, from the frames reaching the treatment. server: null without a server
+ // clock, undefined when only this frame lacks its time: the next known one splits the interval among the frames it covers,
+ // so that Auto can still decide (one frame in six without it left too few intervals).
  function origin(player,t,server,arrival,at,step){
-  const diag=player.bxRender?.diagnostics;
+  const diag=player.bxRender?.diagnostics,follows=t.originAt!=null&&t.originAt>hiddenAt&&!document.hidden&&at-t.originAt<=2000,frames=1+t.unknown;
   keep(t.arrival,arrival,at);
-  if(t.originAt!=null&&t.originAt>hiddenAt&&!document.hidden&&at-t.originAt<=2000){
-   const delta=step===1&&t.lastServer!=null&&server!=null?server-t.lastServer:null;
-   const valid=Number.isFinite(delta)&&delta>0;
-   t.server.push([at,valid?delta:null,Number.isFinite(step)&&step>0?step:1]);trim(t.server,at);
-   if(diag?.active){if(valid)diag.interval('server',delta);diag.interval('arrival',arrival-t.lastArrival);}
+  if(follows){
+   if(server!==undefined){
+    const delta=step===1&&t.lastServer!=null&&server!=null?server-t.lastServer:null,valid=Number.isFinite(delta)&&delta>0;
+    if(valid)for(let i=0;i<frames;i++)t.server.push([at,delta/frames,1]);
+    else t.server.push([at,null,Number.isFinite(step)&&step>0?step*frames:1]);
+    trim(t.server,at);
+    if(diag?.active&&valid&&frames===1)diag.interval('server',delta);
+   }
+   if(diag?.active)diag.interval('arrival',arrival-t.lastArrival);
   }
-  t.lastServer=server;t.lastArrival=arrival;t.originAt=document.hidden?null:at;
+  if(follows&&server===undefined)t.unknown=frames;else{t.unknown=0;t.lastServer=server;}
+  t.lastArrival=arrival;t.originAt=document.hidden?null:at;
  }
  // Switching between video and direct capture changes the clocks: start the origin windows over.
- function clearOrigin(player){const t=player.bxTiming;if(!t)return;t.server.length=0;t.arrival.length=0;t.presentedLog.length=0;t.originAt=t.lastServer=t.lastArrival=null;t.presented=undefined;}
- // Stops the pacer loop, counts its unshown frames as dropped and releases (or keeps) the paced slots.
- function stopPacer(player,keepTargets=false){
+ function clearOrigin(player){const t=player.bxTiming;if(!t)return;t.server.length=0;t.arrival.length=0;t.presentedLog.length=0;t.originAt=t.lastServer=t.lastArrival=null;t.unknown=0;t.presented=undefined;}
+ // Stops the pacer loop, counts its unshown frames as dropped and releases the paced slots.
+ function stopPacer(player){
   const t=player.bxTiming;if(!t?.pacer)return;
   if(t.raf!==null)cancelAnimationFrame(t.raf);
   const dropped=t.pacer.queued+t.pacer.dropped-t.pacerDropped;
   if(dropped>0)player.bxRender?.diagnostics.dropped(dropped);
-  t.raf=null;t.pacer=null;t.shown=null;player.bxRender?.releasePaced(keepTargets);
+  t.raf=null;t.pacer=null;t.shown=null;player.bxRender?.releasePaced();
  }
  // Stops the pacer and the rVFC callback and removes player.bxTiming.
  function stopTiming(player){const t=player.bxTiming;if(!t)return;stopPacer(player);if(t.metaId!==null)player.$video?.cancelVideoFrameCallback?.(t.metaId);player.bxTiming=null;}
- // Pacer for this Fluidez mode (auto resolves to its current mode); a new one restarts the rAF loop.
+ // Pacer for this Fluidez mode (auto resolves to its current mode). A running one changes mode with its queue and loop.
  function ensurePacer(player,mode){
-  const t=player.bxTiming;if(mode==='auto')mode=(t.auto??=BxRestoration.createAutoFluidity()).mode;if(t.pacer?.mode===mode)return t.pacer;
-  const fresh=!t.pacer;stopPacer(player,true);const pacer=t.pacer=BxRestoration.createPacer(mode),add=pacer.add;t.pacerDropped=0;
-  // With no pacer before it (start, renderer switch, new size) the canvas is blank or has an old picture: its first frame
+  const t=player.bxTiming;if(mode==='auto')mode=(t.auto??=BxRestoration.createAutoFluidity()).mode;
+  if(t.pacer){if(t.pacer.mode!==mode){t.pacer.setMode(mode);player.bxDiagnostics?.event('fluidity',{mode});}return t.pacer;}
+  const pacer=t.pacer=BxRestoration.createPacer(mode),add=pacer.add;t.pacerDropped=0;
+  // A new pacer (start, renderer switch, new size) finds the canvas blank or with an old picture: its first frame
   // shows at once, in the task that cleared or swapped the canvas, instead of when due.
-  if(fresh)pacer.add=f=>{pacer.add=add;if(player.bxRender.present(f.slot))t.shown=f.slot;return add(f);};
+  pacer.add=f=>{pacer.add=add;if(player.bxRender.present(f.slot))t.shown=f.slot;return add(f);};
   player.bxDiagnostics?.event('fluidity',{mode});
-  // rAF loop: presents the slot the pacer releases now and records the wait and treated intervals.
-  const tick=()=>{
+  // rAF loop: presents the slot the pacer releases now and records the wait and treated intervals. The Máxima counts whole
+  // refreshes, so it takes the time of the refresh (at), which a late callback does not move; the Equilibrada, the time of the call.
+  const tick=at=>{
    if(!t.pacer||player.isStopped){t.raf=null;return;}
    t.raf=requestAnimationFrame(tick);
-   const now=performance.now(),f=t.pacer.tick(now),engine=player.bxRender;t.lastTick=now;
+   const now=performance.now(),f=t.pacer.tick(t.pacer.mode==='max'?at:now),engine=player.bxRender;t.lastTick=now;
    const dropped=t.pacer.dropped;if(dropped>t.pacerDropped){engine?.diagnostics.dropped(dropped-t.pacerDropped);t.pacerDropped=dropped;}
    if(f&&engine&&renderable(player)&&engine.present(f.slot)){t.shown=f.slot;const end=performance.now(),segment=engine.lastPresented?.segment??null;shownAt(t,end,engine,segment);
     if(f.arrival>hiddenAt)engine.diagnostics.interval('wait',now-f.arrival,segment);
@@ -461,15 +472,17 @@
   const engine=player.bxRender;
   status.mode=api.diagnostic?'diagnostic':settings.mode;status.frames=engine.frames;status.lastFrame=Date.now();status.resolution=`${w}×${h} → ${ow}×${oh}`;
   status.gpuP95=engine.budget.p95;status.measurement=engine.ext?'gpu':'cadence';status.adaptation=engine.budget.reason;
-  status.effective=engine.effective??null;status.cuts=engine.budget.cuts;
+  status.effective=engine.effective??null;status.cuts=engine.budget.cuts;status.gpuLimit=engine.budget.limitMs;
   status.gpuEstimate=engine.ext?null:engine.gpuEstimate;
   // Whether the neural restoration asked for is drawn: the engine drawing decides (WebGPU draws with
   // neural > 0 only after its budget cut it); without float targets it never runs (audit N5, item 4).
   status.neural=settings.mode!=='filtered'||!(settings.neural>0)?'off':!engine.floatTargets?'no-float':!engine.budget.neuralAllowed?'cut':'running';
   status.display=shown;
-  const now=performance.now();if(newFrame)player.bxTimes.push(now);
+  const now=performance.now(),live=BxRestoration.liveCadence(status.net?.fpsReceived,player.targetFps);if(newFrame)player.bxTimes.push(now);
+  // The engine applies the band's GPU limit before its next frame.
+  engine.rateBand=(player.bxRateBand??=BxRestoration.createRateBand()).update(live,now);
   summarize(player,now);
-  status.fluidity=timing.pacer?{mode:timing.pacer.mode,auto:settings.fluidity==='auto',extraMs:timing.pacer.extraDelayMs,dropped:timing.pacer.dropped}:null;
+  status.fluidity=timing.pacer?{mode:timing.pacer.mode,auto:settings.fluidity==='auto',extraMs:timing.pacer.extraDelayMs,dropped:timing.pacer.dropped,clock:timing.pacer.clock}:null;
   if(direct)status.capture={active:true,frames:player.bxDirect.rendered,reason:''};
   if(newFrame&&now-(player.bxCadenceMark||0)>2000){
    if(settings.mode!=='filtered')player.bxReferenceFps=status.fps;
@@ -478,7 +491,7 @@
     // with no GPU overload, more at 60 FPS: the margin depends on the path and the rate (cadenceMargin).
     // A page that was just hidden leaves a gap in the window. Without a live figure, the reference
     // measured in CAS/original (same path) stays.
-    const budget=engine.budget,live=BxRestoration.liveCadence(status.net?.fpsReceived,player.targetFps),list=timing.display,span=list.length>1?list.at(-1)[0]-list[0][0]:0;
+    const budget=engine.budget,list=timing.display,span=list.length>1?list.at(-1)[0]-list[0][0]:0;
     if(live===null)budget.cadence(player.bxReferenceFps,status.fps);
     else if(span>0&&now-hiddenAt>4000)budget.cadence(live,(list.length-1)*1000/span,BxRestoration.cadenceMargin(direct,live));
     // Early warning from the fence trend: shown, never acted on.
@@ -505,7 +518,7 @@
   let track=null,reader;
   try{track=source.clone();reader=new MediaStreamTrackProcessor({track}).readable.getReader();}
   catch(error){track?.stop();status.capture={active:false,frames:0,reason:t('Indisponível: {0}',error.message||error)};return false;}
-  const d=player.bxDirect={track,reader,frames:0,rendered:0,started:performance.now(),lastAt:null,videoMark:null,nextAt:null};
+  const d=player.bxDirect={track,reader,rtp:null,rtpClock:BxRestoration.createRtpClock(),rtpMs:null,rtpOdd:0,lastMs:0,frames:0,rendered:0,started:performance.now(),lastAt:null,videoMark:null,nextAt:null};
   status.capture={active:true,frames:0,reason:''};player.bxDiagnostics?.event('capture',{active:true});
   (async()=>{let reason=t('Fluxo de vídeo encerrado'),ended=true;
    try{for(;;){const {value,done}=await reader.read();if(done)break;
@@ -522,21 +535,32 @@
   // The video path has another time base and clock: no temporal history across the switch (audit C13).
   player.bxEngine?.resetHistory();player.bxGpu?.engine?.resetHistory();
  }
+ // Server time (ms) of a direct frame: its RTP time; undefined when only this frame lacks it; the frame timestamp (ms here)
+ // when the frames do not have it (d.rtp false). d.rtp starts as the first frame is and changes both ways after 30 frames in a
+ // row the other way, or most of them for longer. d.rtpMs is the same time for the pacer: a missing one is estimated from the
+ // timestamp, and never goes a little back, which would restart its grid.
+ function serverTime(d,ms,rtp){
+  const known=Number.isFinite(rtp),time=known?d.rtpClock(rtp):undefined,step=ms-d.lastMs;d.lastMs=ms;d.rtp??=known;
+  d.rtpOdd=known===d.rtp?Math.max(0,d.rtpOdd-2):d.rtpOdd+1;if(d.rtpOdd>=30){d.rtp=known;d.rtpOdd=0;}
+  if(!known)d.rtpMs+=step;else if(!(time<d.rtpMs&&time>d.rtpMs-1000))d.rtpMs=time;
+  return d.rtp?time:ms;
+ }
  // Treats one direct-capture VideoFrame into a paced slot, after origin timing and the FPS limit. With the WebGL2 context
  // lost it goes on like updateFrame (render() draws nothing), so that WebGPU can still be chosen.
  function renderDirect(player,frame){
   const d=player.bxDirect,tm=player.bxTiming;
   if(!d||!player.bxEngine||player.isStopped)return;
   const w=frame.displayWidth,h=frame.displayHeight;if(!w||!h)return;
-  // Every decoded frame: capture time (VideoFrame timestamp) and arrival, before the FPS limit.
+  // Every decoded frame: server time and arrival, before the FPS limit.
   // Arrival: the network receive time when the browser gives VideoFrame metadata, otherwise the delivery
   // to this script, which adds decoding and main-thread delays (status.origin.arrivalNetwork false).
   const at=performance.now(),ms=frame.timestamp/1000;let meta=null;try{meta=frame.metadata?.();}catch{}
   const network=Number.isFinite(meta?.receiveTime),arrival=network?meta.receiveTime:at;
-  if(tm){if(d.frames===1)clearOrigin(player);tm.arrivalNetwork=network;origin(player,tm,ms,arrival,at,1);}
+  const before=d.rtp,server=serverTime(d,ms,meta?.rtpTimestamp);
+  if(tm){if(d.rtp!==before)clearOrigin(player);tm.arrivalNetwork=network;origin(player,tm,server,arrival,at,1);}
   // Nothing is shown while the page is hidden (no rAF): close frames without processing them.
   if(document.hidden||tm?.pacer&&tm.lastTick!=null&&performance.now()-tm.lastTick>250)return;
-  // The player's FPS limit (setTargetFps), on capture time (frames may arrive bunched); same rule as shouldDraw.
+  // The player's FPS limit (setTargetFps), on the frame timestamp; same rule as shouldDraw.
   const fps=player.targetFps;
   if(fps<=0)return;
   if(fps<60){const interval=1000/fps;
@@ -544,15 +568,17 @@
   if(gpuBusy(player,player.bxRender))return;
   try{
    const {renderSettings,shown,ow,oh}=frameSettings(player,w,h),timing=player.bxTiming||(startTiming(player),player.bxTiming);
-   // VideoFrame timestamps follow the capture cadence on a monotonic clock (in Chromium, time since
-   // boot): the pacer's 'frame' clock and the temporal time base.
+   // VideoFrame timestamps are monotonic (in Chromium, time since boot) but follow the delivery, not the capture
+   // cadence (measured in a game on 2026-12-28). They are the temporal time base and the clock of the Equilibrada, as in
+   // v11.0.1; the Máxima paces on the RTP time when the frames have it. Changing mode or clock restarts the pacer's grid only.
    // WebGPU imports the VideoFrame without a copy (importExternalTexture) and reports its own failures.
    const engine=player.bxRender,gl=engine===player.bxEngine,pacer=ensurePacer(player,settings.fluidity),slot=freeSlot(timing),check=gl&&d.rendered<3;
    if(check)player.gl.getError();
    if(!engine.render(frame,ow,oh,renderSettings,ms/1000,api.diagnostic,slot,true))return;
    // Some drivers may not take a decoder frame as a texture: check the first frames once and fall back.
    if(check&&player.gl.getError()!==player.gl.NO_ERROR){stopDirect(player,t('A GPU não aceitou o quadro direto: usando o vídeo'));player.bxDirectFailed=true;return;}
-   d.rendered++;pacer.add({slot,arrival:performance.now(),rtp:ms,clock:'frame',receive:network&&player.bxDiagnostics?.active?arrival:null});
+   const rtp=pacer.mode==='max'&&d.rtp;
+   d.rendered++;pacer.add({slot,arrival:performance.now(),rtp:rtp?d.rtpMs:ms,clock:rtp?'direct-rtp':'frame',receive:network&&player.bxDiagnostics?.active?arrival:null});
    publish(player,{w,h,ow,oh,shown,newFrame:true,timing});
    // Main-thread cost of this frame (measurement only; the late series needs the rVFC metadata, video path only).
    if(player.bxDiagnostics?.active)player.bxDiagnostics.interval('cpu',performance.now()-at);

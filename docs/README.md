@@ -8,7 +8,7 @@ Na raiz de `docs/` fica só o que vale para a versão atual. O resto está organ
 - [play-xbox-com.md](play-xbox-com.md): como o suporte ao site novo (play.xbox.com) funciona.
 - [spec4-webgpu.md](spec4-webgpu.md): renderizador WebGPU (decisões, medições, testes).
 - [third-party-v8.md](third-party-v8.md): código de terceiros e licenças (o nome é da v8; o conteúdo continua valendo).
-- [release-v11.0.1.md](release-v11.0.1.md): notas da versão atual (o CI publica a release a partir deste arquivo).
+- [release-v11.0.2.md](release-v11.0.2.md): notas da versão atual (o CI publica a release a partir deste arquivo).
 
 ## Medições
 
@@ -25,7 +25,7 @@ Na raiz de `docs/` fica só o que vale para a versão atual. O resto está organ
 
 ## Histórico
 
-[historico/](historico/): notas de versões anteriores (v8 a v11.0.0), validações, análises (v9, v9.1), specs 1 a 3, auditoria do play.xbox.com e listas de trabalho já concluídas. Use para entender por que algo é como é, não como descrição do código atual.
+[historico/](historico/): notas de versões anteriores (v8 a v11.0.1), validações, análises (v9, v9.1), specs 1 a 3, auditoria do play.xbox.com e listas de trabalho já concluídas. Use para entender por que algo é como é, não como descrição do código atual.
 
 ## Processo
 
