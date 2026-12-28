@@ -5,15 +5,22 @@ probe=r'''
 (async()=>{
  const checks=[];function check(ok,label){if(!ok)throw new Error(label);checks.push(label);}
  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+ // Waits for the condition, at most ms; false when it never held.
+ const until=async(fn,ms=8000)=>{const end=performance.now()+ms;while(performance.now()<end){if(fn())return true;await wait(20);}return !!fn();};
  const src=document.createElement('canvas');src.width=320;src.height=180;const ctx=src.getContext('2d');
  const stream=src.captureStream(0),track=stream.getVideoTracks()[0];
- const a=new RTCPeerConnection(),b=new RTCPeerConnection();
- a.onicecandidate=e=>e.candidate&&b.addIceCandidate(e.candidate);b.onicecandidate=e=>e.candidate&&a.addIceCandidate(e.candidate);
- a.addTrack(track,stream);
  const video=document.createElement('video');video.muted=true;video.autoplay=true;video.playsInline=true;document.body.append(video);
+ // WebRTC loopback; its received stream becomes the srcObject of the same <video>, as a reconnect may do.
+ const connect=async(track,stream)=>{const a=new RTCPeerConnection(),b=new RTCPeerConnection();
+  a.onicecandidate=e=>e.candidate&&b.addIceCandidate(e.candidate);b.onicecandidate=e=>e.candidate&&a.addIceCandidate(e.candidate);
+  a.addTrack(track,stream);b.ontrack=e=>{video.srcObject=e.streams[0];video.play().catch(()=>{});};
+  await a.setLocalDescription();await b.setRemoteDescription(a.localDescription);await b.setLocalDescription();await a.setRemoteDescription(b.localDescription);return [a,b];};
+ // presentedFrames of every callback the product sees: one more each time, plus the jumps queued here, so the number of
+ // frames the <video> element skipped is known. (How many it really skips depends on the machine, down to none.)
+ const jumps=[],rvfc=video.requestVideoFrameCallback.bind(video);let presentedAt=null,presentedFrames=0;
+ video.requestVideoFrameCallback=cb=>rvfc((now,meta)=>{if(presentedAt!==now){presentedAt=now;presentedFrames+=1+(jumps.shift()||0);}cb(now,{...meta,presentedFrames});});
  const loaded=new Promise(r=>video.addEventListener('loadeddata',r,{once:true}));
- b.ontrack=e=>{video.srcObject=e.streams[0];video.play().catch(()=>{});};
- await a.setLocalDescription();await b.setRemoteDescription(a.localDescription);await b.setLocalDescription();await a.setRemoteDescription(b.localDescription);
+ const [a,b]=await connect(track,stream);
  let produced=0;const produce=()=>{ctx.fillStyle=`rgb(${(produced*37)%256},${(produced*91)%256},90)`;ctx.fillRect(0,0,320,180);track.requestFrame();produced++;};
  let running=true;(async()=>{for(let i=0;running;i++){produce();await wait(i%2?63:3);}})();
  await loaded;
@@ -25,13 +32,16 @@ probe=r'''
  await wait(800);
  const measure=async ms=>{const f0=player.bxEngine.frames,p0=produced;await wait(ms);return {rendered:player.bxEngine.frames-f0,produced:produced-p0};};
  const viaVideo=await measure(3000);
- check(api.status.origin.missed>0,`Video path skips bunched frames (${api.status.origin.missed} of ${api.status.origin.presented} in 2 s)`);
+ check(api.status.origin.missed===0,`Without a jump in presentedFrames no frame counts as skipped (${api.status.origin.missed} of ${api.status.origin.presented})`);
+ jumps.push(2,0,1,0,0,3);
+ check(await until(()=>api.status.origin.missed===6),`Video path skips bunched frames: 2, 1 and 3 skipped between callbacks read 6 (${api.status.origin.missed} of ${api.status.origin.presented} in 2 s)`);
  check(api.directSupported(),'Track processor and VideoFrame are available');
- check(await api.startMeasurement(),'Measurement starts on the video path');await wait(1500);
+ check(await api.startMeasurement(),'Measurement starts on the video path');await wait(500);
+ jumps.push(4,0,1);await wait(1000);
  // Record what the pacer schedules after switching sources mid-session (same pacer, new clock).
  const scheduled=[],add=player.bxTiming.pacer.add.bind(player.bxTiming.pacer);player.bxTiming.pacer.add=f=>{scheduled.push(f);return add(f);};
- api.update({capture:'direct'});await wait(800);
- check(api.status.capture.active&&player.bxDirect,'Direct capture starts with Fluidez on');
+ api.update({capture:'direct'});
+ check(await until(()=>api.status.capture.active&&player.bxDirect?.rendered>0),'Direct capture starts with Fluidez on');
  const direct=await measure(3000);
  const leads=scheduled.filter(f=>f.clock==='frame'&&f.p!=null).map(f=>f.p-f.arrival);
  check(leads.length>40&&leads.filter(v=>Math.abs(v-3)<1e-6).length<leads.length/2,`Pacer schedules direct frames after the switch (${leads.filter(v=>Math.abs(v-3)<1e-6).length} of ${leads.length} at arrival + 3 ms)`);
@@ -54,7 +64,7 @@ probe=r'''
  let savedFile=null;window.BxAndroid={saveFile:(name,mime,text)=>{savedFile={name,mime,text};return 'Downloads/xCloud ImageFilter/'+name;}};
  const report=await api.exportMeasurement();delete window.BxAndroid;
  const segs=report.segments,seg=segs.find(s=>s.config.settings.capture==='direct'&&s.display.count>40);
- check(savedFile&&/^bx-v11\.0\.0-diagnostics-\d+\.json$/.test(savedFile.name)&&JSON.parse(savedFile.text).schema===4,'Measurement is saved through the Android bridge (schema 4)');
+ check(savedFile&&/^bx-v11\.0\.1-diagnostics-\d+\.json$/.test(savedFile.name)&&JSON.parse(savedFile.text).schema===4,'Measurement is saved through the Android bridge (schema 4)');
  check(seg&&seg.arrival.count>40&&seg.server.count>40&&seg.wait.count>40,`Direct segment records display, arrival, server and wait intervals (${seg&&[seg.display.count,seg.arrival.count,seg.server.count,seg.wait.count]})`);
  // Audit 3.5: the direct segment keeps the main-thread cost per frame and its passes end at present(); the video
  // segment before the switch has the lateness against the expected display time; the switch to direct capture is a dated event.
@@ -69,7 +79,8 @@ probe=r'''
  // Without a GPU timer the adaptation follows the decoder's live rate, with no CAS/original reference.
  {const engine=player.bxEngine,timer=engine.ext,cadence=engine.budget.cadence,calls=[];player.bxReferenceFps=null;engine.ext=null;engine.budget.cadence=(...args)=>calls.push(args);await wait(7000);engine.ext=timer;engine.budget.cadence=cadence;
   check(calls.some(([reference,shown,margin])=>reference>=10&&shown>0&&margin===.95),`Without a GPU timer the cadence follows the live decoder rate (${JSON.stringify(calls.map(c=>c.map(v=>typeof v==='number'?Math.round(v*100)/100:v)))})`);}
- check(segs.every(s=>s.wait.hitches===null&&Number.isInteger(s.videoSkipped))&&segs.some(s=>s.videoSkipped>0),`Per-segment video skips are recorded (${segs.map(s=>s.videoSkipped)})`);
+ const skippedOn=direct=>segs.filter(s=>(s.config.settings.capture==='direct')===direct).reduce((n,s)=>n+s.videoSkipped,0);
+ check(segs.every(s=>s.wait.hitches===null&&Number.isInteger(s.videoSkipped))&&skippedOn(false)===5&&skippedOn(true)===0,`Per-segment video skips are recorded: the 4 and 1 skipped on the video path, none on direct capture (${segs.map(s=>s.videoSkipped)})`);
  check(report.timeline.length>=2&&report.timeline.every(r=>Number.isFinite(r.t))&&report.timeline.some(r=>r.capture==='direct'&&r.fpsReceived>0&&r.fpsTreated>0&&r.fpsShown>0&&r.bitrateMbps>0),`Timeline has a row per second from getStats (${report.timeline.length} rows)`);
  check(report.metadata.gpuMethod===(player.bxEngine.ext?'timer':'fence')&&report.metadata.refreshMeasuredHz>20&&!('betterXcloud' in report.metadata)&&report.status.capture.active,`Metadata names the GPU method (${report.metadata.gpuMethod}) and the measured refresh (${report.metadata.refreshMeasuredHz} Hz)`);
  if(!player.bxEngine.ext)check(api.status.gpuEstimate?.count>0&&api.status.gpuEstimate.p95>0&&segs.some(s=>s.gpu.count>0),`Without the GPU timer, fences estimate the GPU time (p95 ${api.status.gpuEstimate?.p95?.toFixed(1)} ms)`);
@@ -85,8 +96,19 @@ probe=r'''
  api.update({fluidity:'balanced',capture:'direct'});await wait(500);
  check(!player.bxDirect&&/indisponível/i.test(api.status.capture.reason),'Unsupported browser falls back to the video path with a reason');
  const fallback=await measure(1000);check(fallback.rendered>0,'Video path keeps rendering after the fallback');
- window.MediaStreamTrackProcessor=saved;api.update({capture:'video'});api.update({capture:'direct'});await wait(800);
- check(player.bxDirect&&api.status.capture.frames>0,'Changing the setting retries direct capture');
+ window.MediaStreamTrackProcessor=saved;api.update({capture:'video'});api.update({capture:'direct'});
+ check(await until(()=>player.bxDirect&&api.status.capture.frames>0),'Changing the setting retries direct capture');
+ // A reconnect that keeps the <video> and swaps its srcObject. The new picture has another size, so the frames treated
+ // name their stream. First while the old connection still delivers, then with the old one dead.
+ {const next=[];const swap=async(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d'),st=c.captureStream(30);let on=true,n=0;
+   (async()=>{while(on){x.fillStyle=`rgb(90,${(n*37)%256},${(n*91)%256})`;x.fillRect(0,0,w,h);n++;await wait(33);}})();
+   next.push({stop(){on=false;},pcs:await connect(st.getVideoTracks()[0],st)});};
+  const follows=size=>until(()=>player.bxDirect?.rendered>10&&api.status.capture.active&&api.status.resolution.startsWith(size),6000);
+  const seen=()=>`${api.status.resolution}, capture ${api.status.capture.active?'on':'off: '+api.status.capture.reason}`;
+  await swap(256,144);check(await follows('256×144'),`Direct capture follows a new srcObject while the old track still delivers (${seen()})`);
+  next[0].stop();next[0].pcs[0].getSenders()[0].replaceTrack(null);await wait(1500);
+  await swap(192,108);check(await follows('192×108'),`Direct capture follows a new srcObject after the old connection died (${seen()})`);
+  for(const s of next){s.stop();for(const pc of s.pcs)pc.close();}}
  const last=player.bxDirect.track;player.destroy();
  check(last.readyState==='ended'&&!api.status.capture.active,'Destroying the player stops direct capture');
  running=false;a.close();b.close();api.update({capture:'video',fluidity:'off'});delete window.STATES;

@@ -299,7 +299,11 @@
  // Pacer for this Fluidez mode (auto resolves to its current mode); a new one restarts the rAF loop.
  function ensurePacer(player,mode){
   const t=player.bxTiming;if(mode==='auto')mode=(t.auto??=BxRestoration.createAutoFluidity()).mode;if(t.pacer?.mode===mode)return t.pacer;
-  stopPacer(player,true);t.pacer=BxRestoration.createPacer(mode);t.pacerDropped=0;player.bxDiagnostics?.event('fluidity',{mode});
+  const fresh=!t.pacer;stopPacer(player,true);const pacer=t.pacer=BxRestoration.createPacer(mode),add=pacer.add;t.pacerDropped=0;
+  // With no pacer before it (start, renderer switch, new size) the canvas is blank or has an old picture: its first frame
+  // shows at once, in the task that cleared or swapped the canvas, instead of when due.
+  if(fresh)pacer.add=f=>{pacer.add=add;if(player.bxRender.present(f.slot))t.shown=f.slot;return add(f);};
+  player.bxDiagnostics?.event('fluidity',{mode});
   // rAF loop: presents the slot the pacer releases now and records the wait and treated intervals.
   const tick=()=>{
    if(!t.pacer||player.isStopped){t.raf=null;return;}
@@ -339,7 +343,8 @@
   // The history of the engine taking over predates the frames the other one drew (audit 10.2.4).
   stopPacer(player);engine.resetHistory?.();player.bxRender=engine;if(activePlayer===player)activeEngine=engine;
   const gpu=engine!==player.bxEngine,g=player.bxGpu;player.bxDiagnostics?.event('renderer',{to:gpu?'webgpu':'webgl2'});
-  if(g)g.canvas.style.visibility=gpu?'visible':'hidden';
+  // Never 'visible' inline: on play.xbox.com the host's CSS decides when the canvases show.
+  if(g)g.canvas.style.visibility=gpu?'':'hidden';
   player.$canvas.style.opacity=gpu?'0':'';
   // A new renderer starts its own budget and cadence comparison.
   player.bxLastFrame=null;player.bxTimes=[];player.bxReferenceFps=null;player.bxCadenceMark=performance.now();
@@ -347,7 +352,7 @@
  }
  // The WebGPU canvas follows the WebGL2 one: inline style, classes (play.xbox.com positions by class) and size.
  function syncCanvas(player,g){const c=player.$canvas,css=c.style.cssText,classes=c.className;
-  if(g.css!==css){g.css=css;g.canvas.style.cssText=css;g.canvas.style.opacity='';g.canvas.style.pointerEvents='none';g.canvas.style.visibility=player.bxRender===g.engine?'visible':'hidden';}
+  if(g.css!==css){g.css=css;g.canvas.style.cssText=css;g.canvas.style.opacity='';g.canvas.style.pointerEvents='none';g.canvas.style.visibility=player.bxRender===g.engine?'':'hidden';}
   if(g.classes!==classes){g.classes=classes;g.canvas.className=classes;}
   if(g.canvas.width!==c.width)g.canvas.width=c.width;if(g.canvas.height!==c.height)g.canvas.height=c.height;}
  // Destroys the player's WebGPU engine and canvas and returns drawing to WebGL2.
@@ -397,8 +402,9 @@
   finally{this.gl.bindVertexArray(null);this.gl.activeTexture(this.gl.TEXTURE0);this.gl.bindTexture(this.gl.TEXTURE_2D,this.bxOriginalTexture);this.gl.useProgram(this.program);}
   this.bxLastFrame=null;this.bxLastSettings='';this.bxTimes=[];startTiming(this);
   if(!this.bxListeners){
-   // Drops temporal history and the cadence reference (seek, pause, emptied).
-   const reset=()=>{this.bxEngine?.resetHistory();this.bxGpu?.engine?.resetHistory();this.bxLastFrame=null;this.bxReferenceFps=null;this.bxTimes=[];this.bxCadenceMark=performance.now();};
+   // Drops temporal history and the cadence reference (seek, pause, emptied). A new srcObject empties the element while
+   // direct capture still reads the old track, or already gave up on it: it starts over with the next frame.
+   const reset=e=>{if(e?.type==='emptied'){stopDirect(this,'');this.bxDirectFailed=false;}this.bxEngine?.resetHistory();this.bxGpu?.engine?.resetHistory();this.bxLastFrame=null;this.bxReferenceFps=null;this.bxTimes=[];this.bxCadenceMark=performance.now();};
    // WebGL context lost: keeps it restorable and reports the error until it is restored.
    const lost=e=>{e.preventDefault();reset();status.mode='error';status.error=t('Contexto GPU perdido; aguardando restauração');};
    // WebGL context restored: rebuilds both engines through setupShaders.
@@ -516,10 +522,11 @@
   // The video path has another time base and clock: no temporal history across the switch (audit C13).
   player.bxEngine?.resetHistory();player.bxGpu?.engine?.resetHistory();
  }
- // Treats one direct-capture VideoFrame into a paced slot, after origin timing and the FPS limit.
+ // Treats one direct-capture VideoFrame into a paced slot, after origin timing and the FPS limit. With the WebGL2 context
+ // lost it goes on like updateFrame (render() draws nothing), so that WebGPU can still be chosen.
  function renderDirect(player,frame){
   const d=player.bxDirect,tm=player.bxTiming;
-  if(!d||!player.bxEngine||player.isStopped||!player.gl||player.gl.isContextLost())return;
+  if(!d||!player.bxEngine||player.isStopped)return;
   const w=frame.displayWidth,h=frame.displayHeight;if(!w||!h)return;
   // Every decoded frame: capture time (VideoFrame timestamp) and arrival, before the FPS limit.
   // Arrival: the network receive time when the browser gives VideoFrame metadata, otherwise the delivery

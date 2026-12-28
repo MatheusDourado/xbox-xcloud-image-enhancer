@@ -243,7 +243,7 @@
       // Counts a GPU disjoint event (the pending timer queries were discarded).
       disjoint(){if(recording)disjoints++;},
       // Measurement report (schema 4): limits, frame rows, per-segment summaries, timeline and events.
-      report(){return {schema:4,version:'11.0.0',build:globalThis.BxBuild??null,started,ended,stopReason,recording,metadata,disjoints,
+      report(){return {schema:4,version:'11.0.1',build:globalThis.BxBuild??null,started,ended,stopReason,recording,metadata,disjoints,
         sampleLimit:{gpu:GPU_LIMIT,intervals:RAW_LIMIT,timeline:TIMELINE_LIMIT,events:EVENT_LIMIT,frames:FRAME_LIMIT},truncated:gpuCount>=GPU_LIMIT||raw.frame>=RAW_LIMIT||raw.cost>=RAW_LIMIT||timelineCut||eventsCut||frameCut||segments.length>=256,eventsTruncated:eventsCut,
         // Schema 4 (audit C09): frames = [id, segment, renderedMs, presentedMs, state]; passes[] lists the sequences
         // as scheduled (a deferred last pass is marked @present); presentation says how many of them ran.
@@ -457,7 +457,7 @@
   // Indented JSON with each samplesMs array on one line (one number per line would multiply the size).
   function reportText(report){return JSON.stringify(report,(k,v)=>k==='samplesMs'&&Array.isArray(v)?'@@'+JSON.stringify(v)+'@@':v,2).replace(/"@@(\[[^"]*\])@@"/g,'$1');}
   // The Android app's WebView cannot download blobs: its bridge saves the file to Downloads instead.
-  function downloadReport(report){const name='bx-v11.0.0-diagnostics-'+Date.now()+'.json';
+  function downloadReport(report){const name='bx-v11.0.1-diagnostics-'+Date.now()+'.json';
     const text=reportText(report);
     if(typeof globalThis.BxAndroid?.saveFile==='function'){const where=globalThis.BxAndroid.saveFile(name,'application/json',text);if(where)return where;}
     const url=URL.createObjectURL(new Blob([text],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -579,9 +579,10 @@
     startProgram(fragment){const gl=this.gl,program=gl.createProgram(),objects=[];
       for(const [kind,code]of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){const s=gl.createShader(kind);objects.push(s);gl.shaderSource(s,code);gl.compileShader(s);gl.attachShader(program,s);}
       gl.linkProgram(program);return {program,objects};}
-    // Second half: checks the link (throws the shader or program log and deletes it) and frees the shaders.
+    // Second half: checks the link (throws the shader or program log and deletes it) and frees the shaders. A lost context
+    // reports every link as failed: not an error, the engine is built again when it comes back.
     finishProgram({program,objects}){const gl=this.gl;try{
-      if(!gl.getProgramParameter(program,gl.LINK_STATUS)){
+      if(!gl.getProgramParameter(program,gl.LINK_STATUS)&&!gl.isContextLost()){
         for(const s of objects)if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));
         throw new Error(gl.getProgramInfoLog(program));}
       return {program,locations:{}};

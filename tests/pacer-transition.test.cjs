@@ -10,7 +10,7 @@ for(const renderer of ['webgl2','webgpu'])test(renderer+' mode changes restart t
  const gl=renderer==='webgl2',engine=Object.create(gl?ctx.BxRestoration.Engine.prototype:ctx.BxWebGPU.GpuEngine.prototype);
  const texture={destroy:()=>destroyed.push('texture')},ticket={},query={q:2};
  const target={texture,fbo:{},w:10,h:10,fp:false,ticket,final:{},pendingQuery:query};
- Object.assign(engine,{targets:{paced0:target},queries:collected,
+ Object.assign(engine,{targets:{paced0:target},queries:collected,present:()=>false,
   gl:{deleteTexture:()=>destroyed.push('texture'),deleteFramebuffer:()=>destroyed.push('fbo'),deleteQuery(){}},
   device:{createCommandEncoder:()=>({finish(){}}),queue:{submit(){}}},collect:(_,item)=>collected.push(item),mapPending(){},
   diagnostics:{discarded:t=>{if(t)discarded.push(t);},dropped:n=>drops.push(n)}});

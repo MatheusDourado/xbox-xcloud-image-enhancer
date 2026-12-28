@@ -164,24 +164,30 @@ test('real panel refresh rate from the app bridge: status.panelHz and a warning 
 });
 
 // play.xbox.com host (src/play/host.js) on a minimal fake DOM: the floating widget and the panel dialog.
-function host({store={},vw=800,vh=400}={}){
- const timers=[];let tid=0;
+// player: makes the WebGL2Player class from the page ({Node,status,clock}) for the tests with a live stream.
+function host({store={},vw=800,vh=400,player=()=>class {}}={}){
+ const timers=[],clock={now:0},rafs=[];let tid=0,mutated=()=>{};
  class Node {
   constructor(tag){this.tagName=String(tag).toUpperCase();this.children=[];this.parent=null;this.attrs={};this.style={};this.dataset={};this.listeners=[];this.hidden=false;this.className='';this.textContent='';this.innerHTML='';}
   get isConnected(){let n=this;while(n.parent)n=n.parent;return n===doc;}
+  get parentElement(){return this.parent;}
+  compareDocumentPosition(n){return this.parent.children.indexOf(n)>this.parent.children.indexOf(this)?4:2;}
+  after(...nodes){for(const n of nodes)n.remove();const list=this.parent.children;list.splice(list.indexOf(this)+1,0,...nodes);for(const n of nodes)n.parent=this.parent;}
   append(...nodes){for(const n of nodes){if(typeof n==='string'){this.textContent+=n;continue;}if(n.parent)n.parent.children.splice(n.parent.children.indexOf(n),1);n.parent=this;this.children.push(n);}}
   remove(){if(this.parent){this.parent.children.splice(this.parent.children.indexOf(this),1);this.parent=null;}}
   contains(n){for(;n;n=n.parent)if(n===this)return true;return false;}
   querySelector(sel){for(const c of this.children){if(c.tagName===sel.toUpperCase())return c;const d=c.querySelector(sel);if(d)return d;}return null;}
   setAttribute(k,v){this.attrs[k]=String(v);}getAttribute(k){return this.attrs[k]??null;}hasAttribute(k){return k in this.attrs;}removeAttribute(k){delete this.attrs[k];}
   toggleAttribute(k,on){if(on)this.attrs[k]='';else delete this.attrs[k];}
-  get classList(){const el=this;return {add(c){el.className+=' '+c;},remove(){},contains:c=>el.className.split(' ').includes(c)};}
+  get classList(){const el=this;const list=()=>el.className.split(' ').filter(Boolean);
+   return {add(c){if(!list().includes(c))el.className=[...list(),c].join(' ');},remove(c){el.className=list().filter(x=>x!==c).join(' ');},contains:c=>list().includes(c)};}
   addEventListener(type,fn,opt){this.listeners.push({type,fn,capture:opt===true||!!opt?.capture});}
   focus(){doc.activeElement=this;}setPointerCapture(){}releasePointerCapture(){}
  }
+ const videos=[],status={renderer:{active:'webgl2'}};class MediaStream{getVideoTracks(){return [{readyState:'live'}];}}
  const doc=new Node('#document');doc.documentElement=new Node('html');doc.append(doc.documentElement);doc.head=new Node('head');doc.body=new Node('body');
  doc.documentElement.append(doc.head,doc.body);doc.readyState='complete';
- doc.createElement=t=>new Node(t);doc.querySelectorAll=()=>[];doc.getElementsByTagName=()=>[];
+ doc.createElement=t=>new Node(t);doc.querySelectorAll=()=>[];doc.getElementsByTagName=()=>videos;
  const win=new Node('#window');
  // Capture from window down, the target, then bubbling back up, as the browser does.
  function fire(target,type,props={}){
@@ -198,13 +204,13 @@ function host({store={},vw=800,vh=400}={}){
  const context={document:doc,console,
   localStorage:{getItem:k=>store[k]??null,setItem(k,v){store[k]=String(v);}},
   getComputedStyle:()=>({position:'relative',paddingTop:'0px',paddingRight:'0px',paddingBottom:'0px',paddingLeft:'0px'}),
-  MutationObserver:class {observe(){}disconnect(){}},requestAnimationFrame:()=>0,
+  MutationObserver:class {constructor(fn){mutated=fn;}observe(){}disconnect(){}},requestAnimationFrame:fn=>rafs.push(fn),performance:{now:()=>clock.now},MediaStream,Node:{DOCUMENT_POSITION_FOLLOWING:4},
   setInterval:()=>0,clearInterval(){},setTimeout(fn,ms){timers.push({fn,ms,id:++tid});return tid;},clearTimeout(id){const i=timers.findIndex(t=>t.id===id);if(i>=0)timers.splice(i,1);},
-  location:{hostname:'play.xbox.com'},WebGL2Player:class {}};
+  location:{hostname:'play.xbox.com'},WebGL2Player:player({Node,status,clock,mutated:()=>mutated()})};
  vm.createContext(context);
  const g=vm.runInContext('globalThis',context);
  Object.assign(g,{innerWidth:vw,innerHeight:vh,addEventListener:(t,fn,o)=>win.listeners.push({type:t,fn,capture:o===true||!!o?.capture})});
- g.window=g;g.top=g;g.BxImageFilter={status:{},panel:{mount:el=>mounted.push(el)}};
+ g.window=g;g.top=g;g.BxImageFilter={status,panel:{mount:el=>mounted.push(el)}};
  vm.runInContext(fs.readFileSync('src/play/host.js','utf8'),context);
  const body=doc.body,find=cls=>body.children.find(n=>n.className===cls);
  const launcher=find('bxif-play-launch'),dialog=find('bxif-play-dialog'),backdrop=find('bxif-play-backdrop');
@@ -213,7 +219,12 @@ function host({store={},vw=800,vh=400}={}){
  for(const t of ['pointerdown','pointerup','click','touchstart','touchend','mousedown','mouseup'])game.listeners.push({type:t,fn:()=>seen.push(t),capture:false});
  for(const t of ['pointerdown','pointerup','click','touchstart','touchend'])doc.listeners.push({type:t,fn:()=>seen.push('doc:'+t),capture:false});
  const runTimers=ms=>{for(const t of timers.splice(0))if(t.ms<=ms)t.fn();else timers.push(t);};
- return {g,doc,win,fire,launcher,dialog,backdrop,game,seen,store,mounted,runTimers,host:g.BxImageFilter.playHost,
+ // The stream's <video>, playing a live WebRTC track; time passes with the host's 1 s check and, on every
+ // animation frame, whatever the DOM mutations queued.
+ const addVideo=()=>{const v=new Node('video');Object.assign(v,{srcObject:new MediaStream(),videoWidth:1280});body.append(v);videos.push(v);return v;};
+ const flush=async()=>{for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r));};
+ const pass=async(ms,frame=()=>{})=>{for(const end=clock.now+ms;clock.now<end;){clock.now+=20;for(const fn of rafs.splice(0))fn();frame();if(clock.now%1000===0)g.BxImageFilter.playHost.scan();await flush();}};
+ return {g,doc,win,fire,launcher,dialog,backdrop,game,seen,store,mounted,runTimers,status,addVideo,pass,host:g.BxImageFilter.playHost,
   tap(el,x=0,y=0,id=1){fire(el,'pointerdown',{pointerId:id,clientX:x,clientY:y});fire(el,'pointerup',{pointerId:id,clientX:x,clientY:y});fire(el,'click',{clientX:x,clientY:y});},
   drag(el,[x0,y0],[x1,y1],id=1){fire(el,'pointerdown',{pointerId:id,clientX:x0,clientY:y0});fire(el,'pointermove',{pointerId:id,clientX:x1,clientY:y1});
    fire(el,'pointerup',{pointerId:id,clientX:x1,clientY:y1});fire(el,'click',{clientX:x1,clientY:y1});}};
@@ -326,4 +337,87 @@ test('widget: re-appended after hydration removes it, keeping its spot',()=>{
  h.launcher.remove();h.backdrop.remove();h.dialog.remove();
  h.host.scan();assert.ok(h.launcher.isConnected&&h.dialog.isConnected&&h.backdrop.isConnected);
  assert.deepEqual(xy(h),at);assert.equal(h.launcher.style.left,at.x+'px');
+});
+
+// Which picture is on screen: the class on the video hides it and shows the canvas (host.js CSS). The fake player
+// draws a frame every 20 ms unless its context is lost, as image-filter.js does (bxTiming.lastShown).
+function streamHost({lost=false,init=()=>{},gl=true}={}){
+ const made=[],o={lost,gl,init};
+ const h=host({player:({Node,status,clock,mutated})=>class {
+  constructor(video){this.$video=video;this.$canvas=new Node('canvas');video.parent.append(this.$canvas);this.lost=o.lost;this.callbacks=[];this.bxTiming={lastShown:null};made.push(this);mutated();}
+  async init(){if(o.gl)this.gl={isContextLost:()=>this.lost};o.init(this);}
+  frameCallback(fn){this.callbacks.push(fn);}
+  frame(){if(!this.stalled&&(!this.lost||status.renderer.active==='webgpu'))this.bxTiming.lastShown=clock.now;for(const fn of this.callbacks.splice(0))fn();}
+  destroy(){this.destroyed=true;this.$canvas.remove();mutated();}}});
+ const video=h.addVideo(),frame=()=>made.at(-1)?.frame();
+ return {...h,made,o,video,run:ms=>h.pass(ms,frame),treated:()=>video.classList.contains('bxif-play-source')};
+}
+test('host: the original video is hidden only once a frame was drawn on the canvas',async()=>{
+ const h=streamHost();await h.pass(1000);
+ assert.equal(h.made.length,1);assert.equal(h.host.player(),h.made[0]);
+ assert.equal(h.treated(),false,'player ready, nothing drawn yet');
+ await h.run(20);assert.equal(h.treated(),true,'covered by the first frame, without waiting for the 1 s check');
+ assert.equal(h.made[0].callbacks.length,0,'nothing is left running per frame');
+ // The canvas shows only while the video is hidden, so the two never disagree.
+ assert.match(fs.readFileSync('src/play/host.js','utf8'),/visibility:hidden\}\nvideo\.bxif-play-source~canvas\.bxif-play-canvas\{visibility:visible\}\nvideo\.bxif-play-source:has\(~canvas\.bxif-play-canvas\)\{opacity:0 !important\}/);
+});
+test('host: a context lost for more than 1 to 2 s shows the original video; a shorter loss changes nothing',async()=>{
+ const h=streamHost();await h.run(1500);assert.equal(h.treated(),true);const p=h.made[0];
+ // Shorter than a second, across a check: not a change on screen, not even twice in a row.
+ for(let i=0;i<3;i++){p.lost=true;for(let t=0;t<900;t+=20){await h.run(20);assert.equal(h.treated(),true);}p.lost=false;await h.run(100);assert.equal(h.treated(),true);}
+ p.lost=true;let after=0;while(h.treated()&&after<5000){await h.run(20);after+=20;}
+ assert.ok(after>1000&&after<=2000,`original video back after ${after} ms`);
+ assert.equal(h.host.player(),p,'the player is kept, to come back');assert.ok(!p.destroyed);
+ await h.run(5000);assert.equal(h.treated(),false);assert.equal(h.made.length,1);
+ // Context restored, no new frame yet: still the video. Then the treatment comes back with the first new frame.
+ p.lost=false;p.stalled=true;await h.run(3000);assert.equal(h.treated(),false,'nothing drawn since the context came back');
+ p.stalled=false;await h.run(1000);assert.equal(h.treated(),true);
+ // And again: the next loss gets its own 1 to 2 s.
+ p.lost=true;after=0;while(h.treated()&&after<5000){await h.run(20);after+=20;}assert.ok(after>1000&&after<=2000,`second loss: ${after} ms`);
+ // The stream ends with the context still lost: everything is taken down.
+ h.video.srcObject=null;await h.run(1000);assert.equal(h.host.player(),null);assert.ok(p.destroyed);assert.equal(h.treated(),false);
+});
+test('host: a context that came back but draws nothing does not keep a blank canvas on screen',async()=>{
+ const h=streamHost();await h.run(1500);const p=h.made[0];
+ p.lost=true;await h.run(600);p.lost=false;p.stalled=true;await h.run(2000);assert.equal(h.treated(),false);
+ p.stalled=false;await h.run(1000);assert.equal(h.treated(),true);
+});
+test('host: a hidden page (no frames, lastShown null) without a loss changes nothing; a loss while hidden is handled',async()=>{
+ const h=streamHost();await h.run(1500);const p=h.made[0];
+ p.stalled=true;p.bxTiming.lastShown=null;await h.run(10000);assert.equal(h.treated(),true);
+ // The system took the context while the app was in the background: the video is there on return, then the treatment.
+ p.lost=true;await h.run(3000);assert.equal(h.treated(),false);
+ p.lost=false;await h.run(3000);assert.equal(h.treated(),false);p.stalled=false;await h.run(1000);assert.equal(h.treated(),true);
+});
+test('host: context lost at creation: the video is never hidden, the treatment starts when the context comes back',async()=>{
+ const h=streamHost({lost:true,init:()=>{h.status.mode='error';}});
+ for(let t=0;t<4000;t+=20){await h.run(20);assert.equal(h.treated(),false);}
+ const p=h.made[0];assert.equal(h.made.length,1);assert.equal(h.host.player(),p);assert.equal(p.callbacks.length,0);
+ h.status.mode='ready';p.lost=false;await h.run(1000);assert.equal(h.treated(),true);
+});
+test('host: canvases the site dropped, or left before a video it moved, go back after the video',async()=>{
+ const h=streamHost();await h.run(1500);const p=h.made[0],after=()=>{const list=h.video.parent.children,i=list.indexOf(h.video);return list.slice(i+1,i+3);};
+ p.$canvas.remove();await h.run(1000);assert.equal(after()[0],p.$canvas);
+ const box=h.doc.createElement('div');h.doc.body.append(box);box.append(h.video);await h.run(1000);assert.equal(after()[0],p.$canvas,'follows the video to another box');
+ // WebGPU's canvas stays under WebGL2's.
+ const gpu=h.doc.createElement('canvas');p.bxGpu={canvas:gpu};await h.run(1000);assert.deepEqual(after(),[gpu,p.$canvas]);
+ box.append(h.video);await h.run(1000);assert.deepEqual(after(),[gpu,p.$canvas]);
+ assert.equal(h.made.length,1,'same player');assert.equal(h.treated(),true);
+});
+test('host: with WebGPU drawing, losing the WebGL2 context changes nothing until WebGL2 has to draw',async()=>{
+ const h=streamHost();await h.run(1500);const p=h.made[0];h.status.renderer.active='webgpu';p.lost=true;
+ for(let t=0;t<5000;t+=20){await h.run(20);assert.equal(h.treated(),true);}
+ // WebGPU fails too and hands the frames to the lost WebGL2 context.
+ h.status.renderer.active='webgl2';await h.run(2000);assert.equal(h.treated(),false);
+ h.status.renderer.active='webgpu';await h.run(1000);assert.equal(h.treated(),true,'WebGPU drawing again');
+});
+test('host: init() that rejects or a missing WebGL2 leaves the video visible and waits before trying again',async()=>{
+ for(const [name,opts] of [['rejects',{init(){throw new Error('forced in test');}}],['no WebGL2',{gl:false}]]){
+  const h=streamHost(opts);h.g.console={...console,warn(){}};
+  await h.run(4000);assert.equal(h.made.length,1,name+': one attempt, not one per frame');
+  assert.equal(h.treated(),false);assert.equal(h.host.player(),null,name);assert.ok(h.made[0].destroyed);
+  await h.run(3000);assert.equal(h.made.length,2,name+': tried again after a few seconds');
+  // It works on a later attempt.
+  Object.assign(h.o,{init(){},gl:true});await h.run(6000);assert.equal(h.made.length,3);assert.equal(h.host.player(),h.made[2]);assert.equal(h.treated(),true);
+ }
 });
