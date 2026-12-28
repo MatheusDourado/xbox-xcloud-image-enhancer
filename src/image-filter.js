@@ -36,6 +36,8 @@
   // and the GPU budget, the AA path, requested values and the budget's cuts) and every reduction of the current
   // budget in order ({step, reason, revision, source}); status.adaptation is only the last reason.
   effective:null,cuts:[],
+  // GPU limit in use, in ms (BxRestoration.gpuLimit): the setting, doubled while the stream runs at 30 FPS; 0 when off.
+  gpuLimit:null,
   // Audit 10.2.4 E1: frames left untreated because two were still on the GPU (engine.busy), since the page loaded.
   busySkipped:0};
  let activeEngine=null,activePlayer=null;
@@ -149,7 +151,7 @@
   const pc=peer();
   // A new session starts from scratch: no deltas or QP level carried over from the previous game.
   if(pc!==telemetryPeer){telemetryPeer=pc;lastRtp=null;telemetryIdentity=null;status.net=null;status.adaptive=null;bppSamples=[];}
-  if(!pc?.getStats||telemetryBusy||!(api.panelOpen||settings.hud!=='off'||settings.adaptive||api.measuring||activeEngine&&!activeEngine.ext)){updateWarnings();return;}
+  if(!pc?.getStats||telemetryBusy||!(api.panelOpen||settings.hud!=='off'||settings.adaptive||api.measuring||activeEngine&&(!activeEngine.ext||settings.gpuBudget>0))){updateWarnings();return;}
   telemetryBusy=true;
   try{let rtp=null,rtt=null;const stats=await BxRestoration.readStats(pc);
    if(peer()!==pc)return;
@@ -462,13 +464,15 @@
   const engine=player.bxRender;
   status.mode=api.diagnostic?'diagnostic':settings.mode;status.frames=engine.frames;status.lastFrame=Date.now();status.resolution=`${w}×${h} → ${ow}×${oh}`;
   status.gpuP95=engine.budget.p95;status.measurement=engine.ext?'gpu':'cadence';status.adaptation=engine.budget.reason;
-  status.effective=engine.effective??null;status.cuts=engine.budget.cuts;
+  status.effective=engine.effective??null;status.cuts=engine.budget.cuts;status.gpuLimit=engine.budget.limitMs;
   status.gpuEstimate=engine.ext?null:engine.gpuEstimate;
   // Whether the neural restoration asked for is drawn: the engine drawing decides (WebGPU draws with
   // neural > 0 only after its budget cut it); without float targets it never runs (audit N5, item 4).
   status.neural=settings.mode!=='filtered'||!(settings.neural>0)?'off':!engine.floatTargets?'no-float':!engine.budget.neuralAllowed?'cut':'running';
   status.display=shown;
-  const now=performance.now();if(newFrame)player.bxTimes.push(now);
+  const now=performance.now(),live=BxRestoration.liveCadence(status.net?.fpsReceived,player.targetFps);if(newFrame)player.bxTimes.push(now);
+  // The engine applies the band's GPU limit before its next frame.
+  engine.rateBand=(player.bxRateBand??=BxRestoration.createRateBand()).update(live,now);
   summarize(player,now);
   status.fluidity=timing.pacer?{mode:timing.pacer.mode,auto:settings.fluidity==='auto',extraMs:timing.pacer.extraDelayMs,dropped:timing.pacer.dropped}:null;
   if(direct)status.capture={active:true,frames:player.bxDirect.rendered,reason:''};
@@ -479,7 +483,7 @@
     // with no GPU overload, more at 60 FPS: the margin depends on the path and the rate (cadenceMargin).
     // A page that was just hidden leaves a gap in the window. Without a live figure, the reference
     // measured in CAS/original (same path) stays.
-    const budget=engine.budget,live=BxRestoration.liveCadence(status.net?.fpsReceived,player.targetFps),list=timing.display,span=list.length>1?list.at(-1)[0]-list[0][0]:0;
+    const budget=engine.budget,list=timing.display,span=list.length>1?list.at(-1)[0]-list[0][0]:0;
     if(live===null)budget.cadence(player.bxReferenceFps,status.fps);
     else if(span>0&&now-hiddenAt>4000)budget.cadence(live,(list.length-1)*1000/span,BxRestoration.cadenceMargin(direct,live));
     // Early warning from the fence trend: shown, never acted on.

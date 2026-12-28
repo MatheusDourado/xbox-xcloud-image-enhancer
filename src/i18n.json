@@ -727,6 +727,10 @@
   "en": "The game/server is uneven. Maximum Smoothness evens it out (with more wait).",
   "es": "El juego/servidor es irregular. La Fluidez Máxima lo uniformiza (con más espera)."
  },
+ "O limite vale para 60 FPS e dobra a 30 FPS.": {
+  "en": "The limit is meant for 60 FPS and doubles at 30 FPS.",
+  "es": "El límite vale para 60 FPS y se duplica a 30 FPS."
+ },
  "O navegador decide.": {
   "en": "The browser decides.",
   "es": "El navegador decide."

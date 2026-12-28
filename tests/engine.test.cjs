@@ -716,3 +716,23 @@ test('WebGPU in-flight frames stop counting after 250 ms without a queue answer'
 // The removed 'native' option resolved to the saved processing, 'cas' by default.
 test('Nativo sharpening migrates to CAS',()=>{const a=api();
  assert.equal(a.normalize({sharpening:'native'}).sharpening,'cas');assert.equal(a.normalize({sharpening:'usm'}).sharpening,'usm');});
+
+// v11.0.2: the GPU limit is written for 60 FPS; a 30 FPS stream has twice the time per frame.
+test('the rate band follows the stream only after 3 s, and the GPU limit doubles at 30 FPS',()=>{const a=api(),b=a.createRateBand();let t=0;
+ const run=(fps,seconds)=>{let band;for(let i=0;i<seconds;i++)band=b.update(typeof fps==='function'?fps(i):fps,t+=1000);return band;};
+ assert.equal(run(null,3),null);assert.equal(run(45,5),null,'between the bands nothing is known yet');assert.equal(run(60,1),60,'the first valid reading counts at once');
+ assert.equal(run(i=>41+i%9,30),60,'41 to 49 FPS keeps the band');assert.equal(run(35,1),60);assert.equal(run(60,2),60,'a dip of 1 s is ignored');
+ assert.equal(run(30,3),60);assert.equal(run(30,1),30,'3 s in a row');assert.equal(run(i=>41+i%9,30),30);
+ run(60,3);assert.equal(run(null,1),30,'a stall restarts the count');assert.equal(run(60,3),30);assert.equal(run(60,1),60);
+ assert.equal(a.gpuLimit(10,30),20);assert.equal(a.gpuLimit(10,60),10);assert.equal(a.gpuLimit(10,null),10);assert.equal(a.gpuLimit(0,30),0);});
+for(const renderer of ['webgl2','webgpu'])test(renderer+' cuts start over when the stream changes band, never inside one',()=>{
+ const a=api(),s=a.normalize({temporal:.5,output:'native',gpuBudget:10}),video={videoWidth:64,videoHeight:36};let e;
+ if(renderer==='webgl2'){e=new a.Engine(renderGl(),shaderSet);e.fenceTiming=false;}
+ else{const G=gpuApi({}).GpuEngine;e=Object.assign(Object.create(G.prototype),{targets:{},pending:[],diagnostics:{event(){}},rateBand:null});e.budget=e.newBudget();}
+ const use=()=>{e.outputSize(64,36,s);return e.budget;},load=ms=>{for(let i=0;i<200;i++)e.budget.sample(ms);};
+ e.rateBand=60;assert.equal(use().limitMs,10);load(12);assert.equal(use().temporalAllowed,false,'12 ms is over 10 at 60 FPS');
+ use();assert.equal(use().temporalAllowed,false,'no return inside the band');
+ e.rateBand=30;assert.equal(use().limitMs,20);assert.equal(use().temporalAllowed,true,'the menu cut does not last into the match');
+ load(9.4);assert.equal(use().temporalAllowed,true);assert.equal(use().cuts.length,0);
+ if(renderer==='webgl2'){e.render(video,64,36,s,0);assert.equal(e.budget.limitMs,20,'render() uses the same limit');}
+ e.rateBand=60;assert.equal(use().limitMs,10);});

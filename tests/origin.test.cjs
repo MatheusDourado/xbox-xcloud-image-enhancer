@@ -25,7 +25,7 @@ async function stream(){
  context.window.BxImageFilter.settings.fluidity='auto';
  function summarize(elapsed=0){now+=elapsed;tick();return player.bxTiming.auto.mode;}
  function hide(){context.document.hidden=true;visibility();context.document.hidden=false;visibility();}
- return {frame,stats,decision,server,skips,summarize,hide};
+ return {frame,stats,decision,server,skips,summarize,hide,context,player};
 }
 
 test('rVFC gaps count local misses and never enter server cadence or measurement',async()=>{
@@ -71,5 +71,14 @@ test('idle telemetry, stalls and visibility changes do not advance Auto dwell',a
   assert.equal(s.summarize(),'balanced',interruption);
   observe(150);
   assert.equal(s.summarize(),'max',interruption);
+ }
+});
+
+test('the received FPS is read whenever the GPU limit is on, even with the HUD and the compression adaptation off',async()=>{
+ for(const [gpuBudget,expected] of [[6,true],[0,false]]){
+  const s=await stream();let reads=0;s.player.bxEngine.ext={};s.player.bxEngine.diagnostics.active=false;
+  Object.assign(s.context.window.BxImageFilter.settings,{adaptive:false,hud:'off',gpuBudget});
+  s.context.STATES={currentStream:{peerConnection:{getStats:async()=>{reads++;return new Map();}}}};
+  s.summarize();await new Promise(setImmediate);assert.equal(reads>0,expected,'limit '+gpuBudget);
  }
 });

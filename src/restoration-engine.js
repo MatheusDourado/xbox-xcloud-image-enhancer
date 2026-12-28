@@ -66,7 +66,7 @@
   // ondegrade(reason, revision, step): set by the engines to date each reduction in the measurement (an event).
   // Audit C02: cuts[] keeps every reduction of this budget, in order ({step, reason, revision, at: ms of the clock,
   // source: 'timer' or 'cadence'}); reason is only the last one. A cut lasts until the budget is reset (a change of
-  // the image settings, Restaurar, a new GPU limit or api.restoreBudget()): there is no automatic recovery.
+  // the image settings, Restaurar, a new GPU limit, another rate band or api.restoreBudget()): there is no automatic recovery.
   function createBudget(){return {limitMs:3,values:[],p95:null,cadenceOver:0,fenceOver:0,over:0,temporalAllowed:true,neuralAllowed:true,debandScale:1,debandTaps:4,antialiasAllowed:true,cleanupAllowed:true,enhanceAllowed:true,outputCap:Infinity,settings:defaults,sourceHeight:1080,revision:0,reason:'',cuts:[],ondegrade:null,
   // Stores the normalized settings and the source video height the budget decisions refer to.
   configure(settings,height){this.settings=normalize(settings);this.sourceHeight=height;},
@@ -127,6 +127,14 @@
   // under the player's FPS limit. It follows the game (about 60 FPS in menus, 30 in a match) and falls
   // with the network, so a stream problem never reads as GPU overload. Under 10 FPS it is a stall: no reference.
   function liveCadence(received,limit){if(!Number.isFinite(received)||received<10)return null;return limit>0?Math.min(received,limit):received;}
+  // Rate band of the stream, 30 or 60 FPS (null until known): up to 40 FPS is 30, from 50 on is 60, in between it stays. The
+  // first valid reading counts at once and a change takes 3 s in a row, so a short dip does not start the cuts over.
+  function createRateBand(){let band=null,since=null;return {update(fps,now){
+    const next=!(fps>0)?band:fps<=40?30:fps>=50?60:band;
+    if(next===band)since=null;else if(band===null||now-(since??=now)>=3000){band=next;since=null;}
+    return band;}};}
+  // GPU limit in use (ms): the setting is meant for 60 FPS, and a 30 FPS frame has twice the time. 0 stays off.
+  function gpuLimit(setting,band){return band===30?setting*2:setting;}
   // Fraction of the live rate the frames shown must stay above, per path and target rate (Spec 3 item 6).
   // Direct capture shows every decoded frame: 5%. The <video> element skips frames that arrive together
   // without any GPU overload: 0.1% at 30 FPS on the Poco F7 (10% kept), but 5-17% of 60 FPS shown at
@@ -589,7 +597,7 @@
     // a measurement shared with another renderer of the same player (the recording survives a switch);
     // options.settings: the current settings, whose spatial variant is pre-warmed with the default one.
     constructor(gl,shaders,options={}){
-      this.gl=gl;this.renderer='webgl2';this.programs={};this.targets={};this.queries=[];this.budget=this.newBudget();this.previous=null;this.frames=0;this.diagnostics=options.diagnostics||createDiagnostics();this.ext=gl.getExtension('EXT_disjoint_timer_query_webgl2');
+      this.gl=gl;this.renderer='webgl2';this.programs={};this.targets={};this.queries=[];this.rateBand=null;this.budget=this.newBudget();this.previous=null;this.frames=0;this.diagnostics=options.diagnostics||createDiagnostics();this.ext=gl.getExtension('EXT_disjoint_timer_query_webgl2');
       this.fenceTiming=!this.ext&&typeof gl.fenceSync==='function';this.fence=null;this.fenceAt=-Infinity;this.fenceValues=[];this.fenceGeneration=0;this.gpuEstimate=null;
       // flights: one fence per rendered frame until the GPU finishes it (busy(), audit 10.2.4 E1).
       this.flights=[];this.canFence=typeof gl.fenceSync==='function';
@@ -729,9 +737,12 @@
       this.fenceValues.push(ms);if(this.fenceValues.length>30)this.fenceValues.shift();
       const sorted=[...this.fenceValues].sort((a,b)=>a-b);this.gpuEstimate={fenceScope:f.scope,p50:sorted[(sorted.length-1)>>1],p95:sorted[Math.ceil(sorted.length*.95)-1],count:sorted.length};
     }
+    // Fresh budget, with every cut undone, when the GPU limit in use changes: a new setting, or the stream going from one
+    // rate band to the other (rateBand, set by the owner).
+    applyLimit(setting){const limit=gpuLimit(setting,this.rateBand);if(this.budget.limitMs!==limit){this.resetBudget();this.budget.limitMs=limit;}}
     // Output size for these settings after the budget (reset on a new GPU limit); polls timer queries first.
     outputSize(w,h,settings){
-      if(this.budget.limitMs!==settings.gpuBudget){this.resetBudget();this.budget.limitMs=settings.gpuBudget;}
+      this.applyLimit(settings.gpuBudget);
       this.budget.configure(settings,h);this.poll();
       return outputSize(w,h,this.budget.outputFor(settings));
     }
@@ -746,7 +757,7 @@
       const gl=this.gl,s=normalize(rawSettings),w=video.videoWidth||video.displayWidth||video.width,h=video.videoHeight||video.displayHeight||video.height;
       if(!w||!h||gl.isContextLost())return false;
       const started=performance.now();let deferredSlot=null;
-      if(this.budget.limitMs!==s.gpuBudget){this.resetBudget();this.budget.limitMs=s.gpuBudget;}
+      this.applyLimit(s.gpuBudget);
       this.budget.configure(s,h);
       this.poll();let q=null;
       const revision=this.budget.revision;
@@ -842,5 +853,5 @@
       if(this.input)gl.deleteTexture(this.input);gl.deleteBuffer(this.buffer);gl.deleteVertexArray(this.vao);this.targets={};this.programs={};this.queries=[];
     }
   }
-  globalThis.BxRestoration={MAX_IN_FLIGHT,FLIGHT_TIMEOUT_MS,readStats,createAutoFluidity,autoRenderer,AUTO_WEBGPU,framePlan,planEffective,rendererSupports,segmentConfig,sgsrParams,sgsrSource,spatialPrecision,spatialProfile,spatialKey,spatialSource,liveCadence,cadenceMargin,streamSummary,qpFromBitsPerPixel,compressionLevel,compressionScales,presets,presetOf,createPacer,createRtpClock,frameStats,serverCadenceStats,applySmoothing,h264Profile,decoderSummary,createDiagnostics,captureVideoStats,downloadReport,Engine,defaults,normalize,historyValid,createBudget,outputSize,resolveOutput};
+  globalThis.BxRestoration={MAX_IN_FLIGHT,FLIGHT_TIMEOUT_MS,readStats,createAutoFluidity,autoRenderer,AUTO_WEBGPU,framePlan,planEffective,rendererSupports,segmentConfig,sgsrParams,sgsrSource,spatialPrecision,spatialProfile,spatialKey,spatialSource,liveCadence,createRateBand,gpuLimit,cadenceMargin,streamSummary,qpFromBitsPerPixel,compressionLevel,compressionScales,presets,presetOf,createPacer,createRtpClock,frameStats,serverCadenceStats,applySmoothing,h264Profile,decoderSummary,createDiagnostics,captureVideoStats,downloadReport,Engine,defaults,normalize,historyValid,createBudget,outputSize,resolveOutput};
 })();

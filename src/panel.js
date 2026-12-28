@@ -204,7 +204,7 @@
   s.gRtt = grade('rtt', lat.rtt); s.gBuf = grade('buffer', lat.buffer, {r: settings.smoothing}); s.gDec = grade('decode', lat.decode);
   s.gDecoder = grade('decoder', n?.decoder); s.gTotal = grade('total', lat.total);
   s.gpu = on && status.measurement === 'gpu' && num(status.gpuP95) ? status.gpuP95 : null;
-  s.L = settings.gpuBudget || 10; s.gGpu = grade('gpu', s.gpu, {L: s.L});
+  s.L = (on ? status.gpuLimit : settings.gpuBudget) || 10; s.gGpu = grade('gpu', s.gpu, {L: s.L});
   s.gpuEst = on && status.measurement !== 'gpu' && num(status.gpuEstimate?.p95) ? status.gpuEstimate.p95 : null; s.gGpuEst = grade('gpu-est', s.gpuEst, {T});
   s.gpuShow = s.gpu !== null ? s.gpu : s.gpuEst; s.gGpuShow = s.gpu !== null ? s.gGpu : s.gGpuEst;
   // GPU load in percent: the whole GPU when the app can read it; otherwise the treatment's measured GPU time against
@@ -879,7 +879,7 @@
   const budgetOrder = 'desliga nesta ordem: estabilidade, saída, antialiasing, neural, degradês, limpeza, detalhe.';
   els.budget = choice({key: 'gpuBudget', label: t('Aliviar GPU acima de'), opts: [[3, '3 ms'], [6, '6 ms'], [10, '10 ms'], [0, t('Nunca')]], hint: v => v !== 0 && status.measurement === 'cadence' && api.active
    ? t('Sem cronômetro de GPU neste navegador, 3, 6 e 10 ms se comportam igual: a redução segue a cadência (quadros na tela × recebidos) e só Nunca a desliga. Quando reduz, {0}', t(budgetOrder))
-   : t(({3: 'Corta etapas cedo; prioriza a fluidez.', 6: 'Equilíbrio padrão.', 10: 'Mantém mais etapas; risco de queda de quadros.', 0: 'Nunca reduz o tratamento automaticamente.'})[v] || '') + ' ' + t('Acima do limite (p95) {0}', t(budgetOrder))});
+   : t(({3: 'Corta etapas cedo; prioriza a fluidez.', 6: 'Equilíbrio padrão.', 10: 'Mantém mais etapas; risco de queda de quadros.', 0: 'Nunca reduz o tratamento automaticamente.'})[v] || '') + ' ' + t('Acima do limite (p95) {0}', t(budgetOrder)) + (v === 0 ? '' : ' ' + t('O limite vale para 60 FPS e dobra a 30 FPS.'))});
   const budget = els.budget;
   els.gpuText = h('b'); els.gpuFill = h('i', {class: 'bxif-meter-fill'}); els.gpuTick = h('span', {class: 'bxif-meter-pos'}, h('i', {class: 'bxif-meter-tick'}));
   els.gpuMeter = h('div', {class: 'bxif-meter bxif-x'}, els.gpuFill, h('span', {class: 'bxif-meter-clip'}, els.gpuTick));
@@ -1202,7 +1202,7 @@
  }
  // Updates section 04: GPU meter (timer or fence estimate), budget cuts, latency bar and stream stats.
  function updateDesempenho(s) {
-  const L = settings.gpuBudget || 10, gpuG = G('gpu', s.gGpu);
+  const L = s.L, gpuG = G('gpu', s.gGpu);
   els.budget.updateHint();
   // status.measurement starts as 'cadence' and is only known once a frame is published: before that, the neutral texts.
   setT(els.gpuCap, status.measurement === 'cadence' && s.on ? t('Tratamento (GPU ≈ fence, p95)') : t('Tratamento (GPU p95)'));

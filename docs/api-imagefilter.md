@@ -17,7 +17,7 @@ Objeto vivo, normalizado por `BxRestoration.normalize` (`src/restoration-engine.
 | `fluidity` | `off`, `balanced`, `max`, `auto` | Fluidez (ritmo de exibição). `auto` usa `balanced` e passa para `max` enquanto o ritmo do servidor oscila (`status.fluidity.mode` diz qual está valendo) |
 | `capture` | `video`, `direct` | Origem dos quadros com Fluidez ligada: elemento de vídeo ou direto do decodificador |
 | `smoothing` | 0, 17, 33, 50 | Suavidade (alvo do buffer WebRTC, ms) |
-| `gpuBudget` | 0, 3, 6, 10 | Adaptar acima de N ms (0 = manter tudo) |
+| `gpuBudget` | 0, 3, 6, 10 | Adaptar acima de N ms a 60 FPS; a 30 FPS o limite dobra (0 = manter tudo) |
 | `spatialMode` | `selective`, `legacy` | Limpeza espacial |
 | `hud` | `off`, `compact`, `full` | Indicadores durante o jogo |
 | `hudPosition` | `top-left`, `top-right`, `bottom-left`, `bottom-right` | Canto do HUD |
@@ -44,6 +44,7 @@ Objeto vivo, normalizado por `BxRestoration.normalize` (`src/restoration-engine.
 - `gpuP95` (ms ou `null`), `measurement` (`gpu` ou `cadence`), `adaptation` (motivo da última redução automática).
 - `busySkipped` — quadros deixados sem tratamento desde o carregamento porque a GPU ainda tinha 2 quadros em voo (`BxRestoration.MAX_IN_FLIGHT`): a fila não cresce, a cadência mostrada cai e o orçamento se adapta (auditoria 10.2.4, E1). Os dois motores expõem `busy()` e `inFlight`.
 - `cuts` — todas as reduções do orçamento atual, em ordem: `{step (temporal|output|antialias|neural|deband|cleanup|enhance), reason, revision, at, source (timer|cadence)}`. Um corte posterior não esconde mais os anteriores (auditoria C02).
+- `gpuLimit` — limite de GPU em uso, em ms: o ajuste, ou o dobro com o stream a 30 FPS; `0` quando desligado, `null` antes do primeiro quadro. Os cortes recomeçam quando a faixa muda (3 s seguidos até 40 FPS ou a partir de 50).
 - `effective` — o que o último quadro realmente rodou, tirado do mesmo plano que desenha (`BxRestoration.planEffective`): `{mode, neural, temporal, antialias, antialiasPath ('separate' depois do temporal, 'fused' no passe espacial, null), cleanup, deband, debandTaps, chroma, detail, scaler, final, requested: {...valores pedidos}, cuts: {temporal, antialias, neural, deband, cleanup, enhance, output}, revision}`. As forças já incluem a adaptação à compressão e o orçamento. O painel marca **Cortado** nos sliders de Antialiasing e Estabilidade e há avisos `aa-cut`/`temporal-cut`.
 - `neural` — estado da Reconstrução neural no motor que desenha: `off` (valor 0 ou Comparação fora de Tratada), `running`, `no-float` (sem `EXT_color_buffer_float`: a rede nunca roda), `cut` (desligada pela redução automática de GPU). Em `no-float` e `cut` há um aviso (`neural-float`, `neural-cut`).
 - `gpuEstimate` — sem cronômetro de GPU (`measurement: 'cadence'`, ex.: WebView do Android): `{p50, p95, count, fenceScope}` em ms, do início do tratamento até o marcador inserido na fila da GPU (fence a cada 0,5 s, últimos 30). É um limite superior (inclui trabalho na fila), só para exibição; a redução automática continua pela cadência. `null` com cronômetro ou antes da primeira leitura.

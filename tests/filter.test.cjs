@@ -122,3 +122,15 @@ test('a frame without RTP time does not switch clocks; losing it for good goes b
  const one=await directRun(n=>n%10===5?undefined:rtpAt(n));assert.equal(new Set(one.added.map(f=>f.clock)).size,1);
  for(let n=1;n<120;n++)assert.ok(one.added[n].rtp>one.added[n-1].rtp,'the clock never goes back');assert.ok(one.server.every(v=>Math.abs(v-1000/30)<1e-6),'an estimated time is not a server interval');
  const gone=await directRun(n=>n<40?rtpAt(n):undefined),clocks=gone.added.map(f=>f.clock);assert.equal(clocks[119],'frame');assert.equal(clocks.filter((c,i)=>i&&c!==clocks[i-1]).length,1,'one switch');assert.ok(Math.max(...gone.server)<100,'no interval across the two clocks');});
+
+// v11.0.2: publish() reads the stream's rate band for the engine that draws and shows the GPU limit in use.
+test('the engine gets the rate band of the stream, under the FPS limit, and the status the limit in use',()=>{
+ const {context,player}=load(null),api=context.window.BxImageFilter;let now=0,frame=0;
+ context.performance={now:()=>now};context.screen={height:96};context.requestAnimationFrame=()=>1;
+ const engine={frames:0,budget:{revision:0,cuts:[],limitMs:12},ext:true,outputSize:()=>({width:128,height:96}),render(){this.frames++;return true;},present:()=>true,diagnostics:{interval(){},dropped(){}}};
+ Object.assign(player,{bxEngine:engine,bxRender:engine,gl:{useProgram(){},isContextLost:()=>false},$canvas:{width:128,height:96},$video:{width:128,height:96},targetFps:60});
+ Object.assign(api.settings,{fluidity:'off'});
+ const run=(fps,seconds)=>{api.status.net=fps&&{fpsReceived:fps};for(let i=0;i<seconds*20;i++){now+=50;player.$video.currentTime=++frame*.05;player.updateFrame();}return engine.rateBand;};
+ assert.equal(run(null,1),null);assert.equal(run(60,1),60);assert.equal(api.status.gpuLimit,12);assert.equal(run(30,2),60);assert.equal(run(30,2),30);
+ assert.equal(run(60,4),60);player.targetFps=30;assert.equal(run(60,4),30,'a 30 FPS limit leaves 33 ms per frame too');
+});
