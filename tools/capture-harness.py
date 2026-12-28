@@ -5,15 +5,18 @@ probe=r'''
 (async()=>{
  const checks=[];function check(ok,label){if(!ok)throw new Error(label);checks.push(label);}
  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+ // Waits for the condition, at most ms; false when it never held.
+ const until=async(fn,ms=8000)=>{const end=performance.now()+ms;while(performance.now()<end){if(fn())return true;await wait(20);}return !!fn();};
  const src=document.createElement('canvas');src.width=320;src.height=180;const ctx=src.getContext('2d');
  const stream=src.captureStream(0),track=stream.getVideoTracks()[0];
- const a=new RTCPeerConnection(),b=new RTCPeerConnection();
- a.onicecandidate=e=>e.candidate&&b.addIceCandidate(e.candidate);b.onicecandidate=e=>e.candidate&&a.addIceCandidate(e.candidate);
- a.addTrack(track,stream);
  const video=document.createElement('video');video.muted=true;video.autoplay=true;video.playsInline=true;document.body.append(video);
+ // WebRTC loopback; its received stream becomes the srcObject of the same <video>, as a reconnect may do.
+ const connect=async(track,stream)=>{const a=new RTCPeerConnection(),b=new RTCPeerConnection();
+  a.onicecandidate=e=>e.candidate&&b.addIceCandidate(e.candidate);b.onicecandidate=e=>e.candidate&&a.addIceCandidate(e.candidate);
+  a.addTrack(track,stream);b.ontrack=e=>{video.srcObject=e.streams[0];video.play().catch(()=>{});};
+  await a.setLocalDescription();await b.setRemoteDescription(a.localDescription);await b.setLocalDescription();await a.setRemoteDescription(b.localDescription);return [a,b];};
  const loaded=new Promise(r=>video.addEventListener('loadeddata',r,{once:true}));
- b.ontrack=e=>{video.srcObject=e.streams[0];video.play().catch(()=>{});};
- await a.setLocalDescription();await b.setRemoteDescription(a.localDescription);await b.setLocalDescription();await a.setRemoteDescription(b.localDescription);
+ const [a,b]=await connect(track,stream);
  let produced=0;const produce=()=>{ctx.fillStyle=`rgb(${(produced*37)%256},${(produced*91)%256},90)`;ctx.fillRect(0,0,320,180);track.requestFrame();produced++;};
  let running=true;(async()=>{for(let i=0;running;i++){produce();await wait(i%2?63:3);}})();
  await loaded;
@@ -87,6 +90,17 @@ probe=r'''
  const fallback=await measure(1000);check(fallback.rendered>0,'Video path keeps rendering after the fallback');
  window.MediaStreamTrackProcessor=saved;api.update({capture:'video'});api.update({capture:'direct'});await wait(800);
  check(player.bxDirect&&api.status.capture.frames>0,'Changing the setting retries direct capture');
+ // A reconnect that keeps the <video> and swaps its srcObject. The new picture has another size, so the frames treated
+ // name their stream. First while the old connection still delivers, then with the old one dead.
+ {const next=[];const swap=async(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d'),st=c.captureStream(30);let on=true,n=0;
+   (async()=>{while(on){x.fillStyle=`rgb(90,${(n*37)%256},${(n*91)%256})`;x.fillRect(0,0,w,h);n++;await wait(33);}})();
+   next.push({stop(){on=false;},pcs:await connect(st.getVideoTracks()[0],st)});};
+  const follows=size=>until(()=>player.bxDirect?.rendered>10&&api.status.capture.active&&api.status.resolution.startsWith(size),6000);
+  const seen=()=>`${api.status.resolution}, capture ${api.status.capture.active?'on':'off: '+api.status.capture.reason}`;
+  await swap(256,144);check(await follows('256×144'),`Direct capture follows a new srcObject while the old track still delivers (${seen()})`);
+  next[0].stop();next[0].pcs[0].getSenders()[0].replaceTrack(null);await wait(1500);
+  await swap(192,108);check(await follows('192×108'),`Direct capture follows a new srcObject after the old connection died (${seen()})`);
+  for(const s of next){s.stop();for(const pc of s.pcs)pc.close();}}
  const last=player.bxDirect.track;player.destroy();
  check(last.readyState==='ended'&&!api.status.capture.active,'Destroying the player stops direct capture');
  running=false;a.close();b.close();api.update({capture:'video',fluidity:'off'});delete window.STATES;

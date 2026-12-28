@@ -1,7 +1,7 @@
 // play.xbox.com host, part 2: binds the treatment straight to the stream's <video>.
 // The new site (React Router, WebRtcStreamV1) creates one <video> inside div[data-testid=media-container]
 // and sets srcObject to the WebRTC MediaStream on ontrack (docs/play-xbox-com.md). Nothing in the
-// site's code is changed: a WebGL2 canvas is placed over that video and the video is made transparent,
+// site's code is changed: a WebGL2 canvas is placed over that video and the video is made transparent while it draws,
 // so focus, pointer and keyboard input still reach the site's own element.
 (() => {
  if (window.top !== window) return;
@@ -9,7 +9,8 @@
  const t = globalThis.BxI18n?.t || ((s, ...a) => s.replace(/\{(\d)\}/g, (m, i) => a[i] ?? m));
  const CSS = `
 video.bxif-play-source{opacity:0 !important}
-canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;background:#000;z-index:0}
+canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;background:#000;z-index:0;visibility:hidden}
+video.bxif-play-source~canvas.bxif-play-canvas{visibility:visible}
 .bxif-play-launch{position:fixed;left:0;top:0;z-index:2147483646;width:44px;height:44px;border:0;border-radius:50%;background:none;
  display:block;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
  transition:opacity .25s,left .2s,top .2s;opacity:.95;padding:0;margin:0;box-sizing:border-box;filter:drop-shadow(0 1px 3px rgba(0,0,0,.6))}
@@ -45,14 +46,28 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   for (const v of document.getElementsByTagName('video')) if (isStream(v)) return v;
   return null;
  }
- let player = null, starting = null, style = null;
+ // Wait before a new player after one that could not start: each attempt adds and removes a canvas, and that DOM change
+ // alone would start the next one.
+ const RETRY_MS = 5000;
+ // lostSince: first check that found the drawing context lost, 0 when there is a picture. retryAt: end of the wait above.
+ let player = null, starting = null, style = null, lostSince = 0, retryAt = 0;
  // Adds the host's <style> unless it is still in the document (hydration may drop it).
  function ensureStyle() {
   if (style?.isConnected) return;
   style = document.createElement('style');style.id = 'bxif-play-style';style.textContent = CSS;
   (document.head || document.documentElement).append(style);
  }
- // Starts a WebGL2Player over video; without a GL context the video stays visible, else it is hidden.
+ // Picks what is on screen, by the class that hides the video and shows the canvas. The canvas shows once a frame was
+ // drawn on it; without one by the check after the one that found the context lost (1 to 2 s), the video shows again.
+ // A shorter loss changes nothing. While WebGPU draws, the WebGL2 context does not matter.
+ function updateView(p) {
+  const now = performance.now(), drawn = p.bxTiming?.lastShown ?? 0;
+  if (p.gl.isContextLost() && api.status.renderer.active !== 'webgpu' && drawn >= lostSince) lostSince = now;
+  else if (drawn > lostSince) { lostSince = 0; p.$video.classList.add('bxif-play-source'); }
+  // 900: the checks are 1 s apart, give or take the timer's jitter.
+  else if (lostSince && now - lostSince > 900) p.$video.classList.remove('bxif-play-source');
+ }
+ // Starts a WebGL2Player over video, which stays visible until the first frame is drawn; if it cannot start, drops it.
  async function attach(video) {
   ensureStyle();
   const parent = video.parentElement;
@@ -61,14 +76,20 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   p.$canvas.classList.add('bxif-play-canvas');
   p.$canvas.setAttribute('aria-hidden', 'true');
   starting = p;
-  try { await p.init(); } catch (error) { console.warn('[BxImageFilter] play.xbox.com', error); }
+  let failed = false;
+  try { await p.init(); } catch (error) { failed = true; console.warn('[BxImageFilter] play.xbox.com', error); }
   if (starting !== p) return;
+  if (failed || !p.gl) { retryAt = performance.now() + RETRY_MS; detach(); return; }
   starting = null;
-  // Without a context the original video stays visible.
-  if (!p.gl) { p.destroy(); return; }
-  player = p;
-  video.classList.add('bxif-play-source');
+  player = p;lostSince = 0;
   setStreaming(true);
+  // Only until the first frame (or an error): from there on the 1 s check is enough.
+  const first = () => {
+   if (player !== p) return;
+   updateView(p);
+   if (!video.classList.contains('bxif-play-source') && api.status.mode !== 'error') p.frameCallback(first);
+  };
+  first();
  }
  // Destroys the current or starting player, shows the original video again and leaves the streaming state.
  function detach() {
@@ -80,14 +101,15 @@ canvas.bxif-play-canvas{position:absolute;inset:0;width:100%;height:100%;object-
   setStreaming(false);
  }
  // srcObject changes fire no DOM mutation: a light check once a second (and on DOM changes) follows the
- // video from creation to teardown, including a reconnect that replaces it.
+ // video from creation to teardown, including a reconnect that replaces it, and the loss or return of the context.
  function scan() {
   ensureUi();
   const current = player || starting;
   if (current) {
    const v = current.$video;
-   if (!isStream(v) || findStream() !== v) detach(); else return;
+   if (!isStream(v) || findStream() !== v) detach(); else { if (player) updateView(player); return; }
   }
+  if (performance.now() < retryAt) return;
   const video = findStream();
   if (video && video.videoWidth > 0) attach(video);
   else if (video && !video.bxifWaiting) {

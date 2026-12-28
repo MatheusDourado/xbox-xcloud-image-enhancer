@@ -49,7 +49,9 @@ Build observado: `hotfix-1.0.2611.0612`, gerado em 2026-11-06T23:46Z.
 - **`src/play/host.js`**:
   - **Detecção**: procura um `<video>` com `srcObject` que tenha trilha de vídeo `live`. Procura primeiro em `[data-testid=media-container]` e, se não achar, em qualquer `<video>`. Trailers e vídeos de destaque usam `src` e ficam de fora.
   - **Canvas**: cria um `WebGL2Player` com o canvas logo depois do vídeo, posicionado sobre ele com `pointer-events: none`. O vídeo fica com `opacity: 0`, não `display: none`, para que foco, teclado e ponteiro continuem indo para o elemento do site.
-  - **Fim e reconexão**: acompanha o fim do stream e a troca de `<video>` (verificação a cada 1 s e em mutações do DOM) e remove o canvas.
+  - **O que aparece na tela** (v11.0.1): a classe `bxif-play-source` no vídeo decide. Com ela, o vídeo some e o canvas aparece; sem ela, o contrário. A classe só entra depois do primeiro quadro desenhado no canvas. Se o contexto WebGL2 que desenha seguir perdido por 1 a 2 s, ela sai e o vídeo original aparece; o player continua vivo. Quando o contexto volta e um quadro novo é desenhado, ela entra de novo. Com o WebGPU desenhando, o contexto WebGL2 não conta.
+  - **Sem WebGL2 ou com falha ao iniciar**: o player é descartado, o vídeo original continua na tela e a próxima tentativa só vem depois de 5 s.
+  - **Fim e reconexão**: acompanha o fim do stream e a troca de `<video>` (verificação a cada 1 s e em mutações do DOM) e remove o canvas. Se o site só trocar o `srcObject` do mesmo `<video>`, o player fica e a captura direta recomeça na trilha nova (evento `emptied`).
   - **Painel**: o botão redondo **xCloud Enhanced** (ícone de nuvem com controle) fica sempre visível em `play.xbox.com`. Assim dá para ver que o script está rodando, já que o site novo não tem os ícones do Better xCloud. Sem posição salva, ele fica no canto inferior direito na navegação e na borda direita, a ~35% da altura, durante o jogo. Nunca fica nos 64 px do topo, onde estão o botão Xbox (menu do stream) e o cabeçalho do site. Dá para arrastá-lo (toque ou mouse; mover menos de 8 px conta como toque) e, ao soltar, ele encosta na borda lateral mais próxima, dentro da área segura. A posição fica salva (`localStorage`, `BxImageFilter.play.widget.v1`) e se ajusta ao girar a tela. Durante o jogo, some após 4 s sem ponteiro. **Alt+Shift+F** também abre o painel. As teclas digitadas no painel não chegam ao jogo. Esc fecha o painel, assim como um toque fora dele (o toque não chega ao jogo).
   - **Diagnóstico**: o topo do painel diz o que o script vê: "Nenhum jogo em andamento" (com a contagem de vídeos), "Stream encontrado" ou "Tratamento ligado ao vídeo do jogo", com a resolução. Se a hidratação do React remover o botão, ele é recolocado em até 1 s.
 - **`www.xbox.com/*/play`**: o mesmo script só redireciona para `https://play.xbox.com/` (também na navegação interna do site). O tratamento não roda na www.
@@ -76,14 +78,15 @@ Build observado: `hotfix-1.0.2611.0612`, gerado em 2026-11-06T23:46Z.
 
 ## 4. Testes feitos (sem login)
 
-- **`tools/play-harness.py`**: 24 verificações num Chrome real. A página imita a estrutura do site novo (`media-container` > `<video>`), com `srcObject` vindo de um loopback WebRTC como faz o `WebRtcStreamV1`. Cobre:
+- **`tools/play-harness.py`**: roda num Chrome real. A página imita a estrutura do site novo (`media-container` > `<video>`), com `srcObject` vindo de um loopback WebRTC como faz o `WebRtcStreamV1`. Cobre:
   - nada é tratado sem stream;
   - a conexão rastreada continua sendo um `RTCPeerConnection` real;
   - canvas no lugar certo e cobrindo a área;
   - quadros tratados sem erro de GL (320×180 → 640×360, 30 FPS);
   - telemetria via `getStats` da conexão rastreada;
   - painel por botão e atalho, teclas isoladas, Esc;
-  - remoção ao desconectar e retomada com novo `<video>`.
+  - remoção ao desconectar e retomada com novo `<video>`;
+  - perda e volta do contexto WebGL2 (curta, longa e logo na criação), falta de WebGL2 e `init()` que falha.
 - **Site real `play.xbox.com`** (home e uma rota `/stream/…`, sem login), com o script em document-start. Testei o userscript puro e também o texto exato do wrapper do Android. O script carrega e o `RTCPeerConnection` fica rastreado. Os únicos erros da página (`uhf-header` já definido e um 404) aparecem igualmente sem o script.
 - **Suítes existentes e `node --test tests/*.cjs`**: passam.
 

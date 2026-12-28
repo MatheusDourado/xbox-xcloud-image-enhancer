@@ -7,7 +7,7 @@ probe=r'''
  const checks=[];function check(ok,label){if(!ok)throw new Error(label);checks.push(label);}
  const wait=ms=>new Promise(r=>setTimeout(r,ms));
  const until=async(test,ms,label)=>{const end=performance.now()+ms;while(performance.now()<end){if(test())return;await wait(50);}throw new Error('Timeout: '+label);};
- const api=window.BxImageFilter,host=api.playHost;
+ const api=window.BxImageFilter,host=api.playHost,canvasCount=()=>document.querySelectorAll('canvas.bxif-play-canvas').length;
  check(RTCPeerConnection.bxTracked&&typeof RTCPeerConnection.generateCertificate==='function','RTCPeerConnection is tracked at document-start and keeps its statics');
  // A video without a WebRTC stream (trailer, hero) is never treated.
  const decoy=document.createElement('video');decoy.muted=true;document.body.append(decoy);
@@ -93,6 +93,48 @@ probe=r'''
   api.update({renderer:'auto'});await until(()=>!gpuCanvas(),3000,'WebGPU canvas removed');
   check(document.querySelectorAll('canvas.bxif-play-canvas').length===1&&api.status.renderer.state==='webgl2','Back to Auto removes the WebGPU canvas');
   Object.assign(gpu,real);}
+ // v11.0.1: what is on screen when the WebGL2 context is lost. The original video used to keep playing invisible under
+ // a blank canvas until the context came back.
+ {const on=v=>v.classList.contains('bxif-play-source');
+  // What the page shows now: opacity of the video and visibility of the canvas.
+  const screen=()=>{const p=host.player(),c=p?.$canvas;return `video ${getComputedStyle(video).opacity}, canvas ${c?getComputedStyle(c).visibility:'none'}`;};
+  // Every time the class that picks the picture changes: [time, shown, time of the last frame on the canvas].
+  const follow=v=>{const log=[];new MutationObserver(()=>{if(on(v)!==(log.at(-1)?.[1]??false))log.push([performance.now(),on(v),host.player()?.bxTiming?.lastShown??0]);}).observe(v,{attributes:true,attributeFilter:['class']});return log;};
+  // Reads the canvas in the task that draws it: whether it has a picture.
+  const lit=p=>{p.bxLastFrame=null;p.updateFrame();const gl=p.gl,b=new Uint8Array(p.$canvas.width*p.$canvas.height*4);gl.readPixels(0,0,p.$canvas.width,p.$canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,b);let n=0;for(let i=0;i<b.length;i+=4)if(b[i]+b[i+1]+b[i+2]>30)n++;return n>b.length/8;};
+  // A leftover <video> beside the game's one must not decide.
+  container.prepend(document.createElement('video'));
+  const p=host.player(),lose=p.gl.getExtension('WEBGL_lose_context');
+  check(screen()==='video 0, canvas visible'&&lit(p),`Treatment on screen before the loss (${screen()})`);
+  let left=0;const watch=new MutationObserver(()=>{if(!on(video))left++;});watch.observe(video,{attributes:true,attributeFilter:['class']});
+  let t0=performance.now(),f0=p.bxTiming.lastShown;lose.loseContext();await wait(300);lose.restoreContext();
+  await until(()=>p.bxTiming.lastShown>f0+300,5000,'frames after a short loss');const blank=p.bxTiming.lastShown-t0;await wait(1200);watch.disconnect();
+  check((left===0||blank>1000)&&screen()==='video 0, canvas visible',`A short loss (${Math.round(blank)} ms without frames) changes nothing on screen (${left} changes)`);
+  t0=performance.now();lose.loseContext();await until(()=>!on(video),4000,'original video back after a lasting loss');const took=performance.now()-t0;
+  check(took>900&&took<2500&&screen()==='video 1, canvas hidden',`A lasting loss shows the original video in 1 to 2 s (${Math.round(took)} ms; ${screen()})`);
+  {const c0=video.currentTime;await wait(1500);check(video.currentTime-c0>1&&!on(video)&&host.player()===p&&canvasCount()===1,'The game keeps playing on the original video and the player stays, to come back');}
+  f0=p.bxTiming.lastShown;lose.restoreContext();await until(()=>on(video),5000,'treatment back after the restore');
+  // Deleting the objects of the lost context raises one INVALID_OPERATION: cleared, so what is read is the new frame's.
+  p.gl.getError();
+  check(p.bxTiming.lastShown>f0&&screen()==='video 0, canvas visible'&&lit(p)&&p.gl.getError()===p.gl.NO_ERROR&&api.status.mode!=='error',`The treatment comes back with a new frame (${screen()}, ${api.status.mode})`);
+  // The context is lost right after its creation, as seen in the game: init() does not reject.
+  // again(): a new game on a new <video>; returns its follow() log.
+  const again=()=>{video.srcObject=null;video.remove();const track=b.getReceivers().find(x=>x.track.kind==='video').track;video=makeVideo();const log=follow(video);video.srcObject=new MediaStream([track]);video.play().catch(()=>{});return log;};
+  const native=HTMLCanvasElement.prototype.getContext;let made=0,after=gl=>gl,lost=null;
+  HTMLCanvasElement.prototype.getContext=function(type,...a){if(type!=='webgl2'||!this.classList.contains('bxif-play-canvas'))return native.call(this,type,...a);made++;return after(native.call(this,type,...a));};
+  after=gl=>{lost=gl.getExtension('WEBGL_lose_context');lost.loseContext();return gl;};
+  let log=again();await until(()=>host.player()?.$video===video,6000,'player with a lost context');await wait(2500);
+  check(log.length===0&&made===1&&screen()==='video 1, canvas hidden',`Context lost at creation: the video is never hidden (${screen()})`);
+  after=gl=>gl;lost.restoreContext();await until(()=>on(video),5000,'treatment after a context lost at creation');
+  check(log.length===1&&log[0][2]>0&&lit(host.player()),'And the treatment starts when the context comes back');
+  // No WebGL2, then an init() that rejects: one attempt every few seconds (it was one canvas per frame), video on screen.
+  made=0;after=()=>null;log=again();await until(()=>made>0,6000,'first attempt without WebGL2');await wait(2500);
+  check(made===1&&!host.player()&&canvasCount()===0&&log.length===0&&getComputedStyle(video).opacity==='1',`Without WebGL2 the video stays and the canvas is not created every frame (${made} in 2.5 s)`);
+  after=()=>{throw new Error('forced in test');};await until(()=>made===2,6000,'second attempt');await wait(1500);
+  check(made===2&&!host.player()&&canvasCount()===0&&log.length===0,'init() that rejects drops the player and keeps the video on screen');
+  after=gl=>gl;await until(()=>on(video),8000,'treatment once WebGL2 works');
+  check(made===3&&log.length===1&&log[0][2]>0&&screen()==='video 0, canvas visible',`The video is hidden only after the first frame is on the canvas (${screen()})`);
+  HTMLCanvasElement.prototype.getContext=native;}
  running=false;video.srcObject=null;video.remove();await until(()=>!host.player(),3000,'final detach');
  a.close();b.close();
  document.getElementById('result').textContent=JSON.stringify({passed:checks});

@@ -397,8 +397,9 @@
   finally{this.gl.bindVertexArray(null);this.gl.activeTexture(this.gl.TEXTURE0);this.gl.bindTexture(this.gl.TEXTURE_2D,this.bxOriginalTexture);this.gl.useProgram(this.program);}
   this.bxLastFrame=null;this.bxLastSettings='';this.bxTimes=[];startTiming(this);
   if(!this.bxListeners){
-   // Drops temporal history and the cadence reference (seek, pause, emptied).
-   const reset=()=>{this.bxEngine?.resetHistory();this.bxGpu?.engine?.resetHistory();this.bxLastFrame=null;this.bxReferenceFps=null;this.bxTimes=[];this.bxCadenceMark=performance.now();};
+   // Drops temporal history and the cadence reference (seek, pause, emptied). A new srcObject empties the element while
+   // direct capture still reads the old track, or already gave up on it: it starts over with the next frame.
+   const reset=e=>{if(e?.type==='emptied'){stopDirect(this,'');this.bxDirectFailed=false;}this.bxEngine?.resetHistory();this.bxGpu?.engine?.resetHistory();this.bxLastFrame=null;this.bxReferenceFps=null;this.bxTimes=[];this.bxCadenceMark=performance.now();};
    // WebGL context lost: keeps it restorable and reports the error until it is restored.
    const lost=e=>{e.preventDefault();reset();status.mode='error';status.error=t('Contexto GPU perdido; aguardando restauração');};
    // WebGL context restored: rebuilds both engines through setupShaders.
@@ -519,7 +520,7 @@
  // Treats one direct-capture VideoFrame into a paced slot, after origin timing and the FPS limit.
  function renderDirect(player,frame){
   const d=player.bxDirect,tm=player.bxTiming;
-  if(!d||!player.bxEngine||player.isStopped||!player.gl||player.gl.isContextLost())return;
+  if(!d||!player.bxEngine||player.isStopped||!renderable(player))return;
   const w=frame.displayWidth,h=frame.displayHeight;if(!w||!h)return;
   // Every decoded frame: capture time (VideoFrame timestamp) and arrival, before the FPS limit.
   // Arrival: the network receive time when the browser gives VideoFrame metadata, otherwise the delivery

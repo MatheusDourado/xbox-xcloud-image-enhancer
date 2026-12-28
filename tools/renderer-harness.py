@@ -74,6 +74,14 @@ probe=r'''
  check(await until(()=>api.status.renderer.active==='webgl2'&&api.status.renderer.state==='fallback'),'A lost WebGPU device falls back to WebGL2');
  check(await until(()=>player.bxEngine.frames>0)&&window.pageMarker===marker,'Still the same page');
  api.update({renderer:'webgl2'});api.update({renderer:'webgpu'});check(await until(()=>api.status.renderer.active==='webgpu',15000),'WebGPU comes back after a lost device when chosen again');
+ // Losing the WebGL2 context does not matter while WebGPU draws, on either frame source.
+ {const lose=player.gl.getExtension('WEBGL_lose_context');
+  const draws=async()=>{const t0=player.bxTiming.lastShown,f0=player.bxRender.frames;return await until(()=>player.bxRender.frames>f0+10&&player.bxTiming.lastShown>t0,4000)&&api.status.renderer.active==='webgpu'&&gpuCanvas()?.style.visibility==='visible';};
+  check(await until(()=>player.bxDirect?.rendered>0),'Direct capture feeds WebGPU before the loss');
+  lose.loseContext();await wait(200);
+  check(player.gl.isContextLost()&&await draws(),'WebGPU keeps drawing direct capture with the WebGL2 context lost');
+  api.update({capture:'video'});check(await draws(),'And the video path');
+  lose.restoreContext();check(await until(()=>!player.gl.isContextLost()&&api.status.renderer.active==='webgpu'&&player.bxEngine,15000)&&await draws(),'WebGPU draws again after the WebGL2 context comes back');}
  player.destroy();check(!gpuCanvas()&&!player.bxGpu,'Destroying the player removes the WebGPU canvas');
  running=false;api.update({renderer:'auto',fluidity:'off',capture:'video'});
  document.getElementById('result').textContent=JSON.stringify({passed:checks});
