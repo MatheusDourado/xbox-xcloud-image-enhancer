@@ -22,7 +22,8 @@ probe=r'''
  const loaded=new Promise(r=>video.addEventListener('loadeddata',r,{once:true}));
  const [a,b]=await connect(track,stream);
  let produced=0;const produce=()=>{ctx.fillStyle=`rgb(${(produced*37)%256},${(produced*91)%256},90)`;ctx.fillRect(0,0,320,180);track.requestFrame();produced++;};
- let running=true;(async()=>{for(let i=0;running;i++){produce();await wait(i%2?63:3);}})();
+ // steady: one frame every 33.3 ms instead of the pairs (each wait makes up for the previous one's error).
+ let running=true,steady=false;(async()=>{for(let i=0,next=0;running;i++){produce();next=Math.max(next+1000/30,performance.now());await wait(steady?next-performance.now():i%2?63:3);}})();
  await loaded;
  window.STATES={currentStream:{peerConnection:b}};
  const player=new WebGL2Player(video);await player.setupShaders();
@@ -65,7 +66,7 @@ probe=r'''
  let savedFile=null;window.BxAndroid={saveFile:(name,mime,text)=>{savedFile={name,mime,text};return 'Downloads/xCloud ImageFilter/'+name;}};
  const report=await api.exportMeasurement();delete window.BxAndroid;
  const segs=report.segments,seg=segs.find(s=>s.config.settings.capture==='direct'&&s.display.count>40);
- check(savedFile&&/^bx-v11\.0\.1-diagnostics-\d+\.json$/.test(savedFile.name)&&JSON.parse(savedFile.text).schema===4,'Measurement is saved through the Android bridge (schema 4)');
+ check(savedFile&&/^bx-v11\.0\.2-diagnostics-\d+\.json$/.test(savedFile.name)&&JSON.parse(savedFile.text).schema===4,'Measurement is saved through the Android bridge (schema 4)');
  check(seg&&seg.arrival.count>40&&seg.server.count>40&&seg.wait.count>40,`Direct segment records display, arrival, server and wait intervals (${seg&&[seg.display.count,seg.arrival.count,seg.server.count,seg.wait.count]})`);
  // Audit 3.5: the direct segment keeps the main-thread cost per frame and its passes end at present(); the video
  // segment before the switch has the lateness against the expected display time; the switch to direct capture is a dated event.
@@ -88,6 +89,20 @@ probe=r'''
  // The player's FPS limit also applies to direct capture.
  player.setTargetFps(10);const capped=await measure(2000);player.setTargetFps(60);
  check(capped.rendered/2<=12&&capped.rendered>=10,`FPS limit of 10 applies to direct capture (${capped.rendered} in 2 s)`);
+ // v11.0.2: real frames over a network that delivers every other one 16 ms late, and one of them 45 ms later still. The Máxima keeps
+ // its rhythm after it; the 11.0.1 gave up on it for 3 s, showing part of the frames as they arrived.
+ {const Native=window.MediaStreamTrackProcessor;let n=0,late=0,lateAt=null;steady=true;
+  window.MediaStreamTrackProcessor=class{constructor(options){const reader=new Native(options).readable.getReader();
+   this.readable=new ReadableStream({async pull(c){const {done,value}=await reader.read();if(done)return c.close();
+    let ms=n++%2*16;if(ms&&late){ms+=late;late=0;lateAt=performance.now()+ms;}if(ms)await wait(ms);c.enqueue(value);},cancel:e=>reader.cancel(e)},{highWaterMark:0});}};
+  api.update({capture:'video',fluidity:'off'});player.updateFrame();api.update({capture:'direct',fluidity:'max'});player.updateFrame();
+  const started=await until(()=>player.bxDirect?.rendered>0),pacer=player.bxTiming.pacer,tick=pacer.tick,shown=[];pacer.tick=now=>{const f=tick(now);if(f)shown.push(now);return f;};
+  await wait(3500);late=45;await until(()=>lateAt!==null);await wait(2800);
+  // Share of the frames held for one refresh too many or too few (30 FPS: 33.3 ms), from 0.3 s after the late frame.
+  const off=(from,to)=>{const d=shown.filter(t=>t>=from&&t<to).map((t,i,x)=>i?t-x[i-1]:33.3).slice(1);return [d.filter(v=>Math.abs(v-33.3)>10).length,d.length];},before=off(lateAt-1500,lateAt-100),after=off(lateAt+300,lateAt+2700);
+  check(started&&pacer.mode==='max'&&after[1]>50&&after[0]<=after[1]*.2,`The Máxima keeps its rhythm after a 45 ms delay (${after[0]} of ${after[1]} intervals off, ${before[0]} of ${before[1]} before it)`);
+  window.MediaStreamTrackProcessor=Native;steady=false;api.update({capture:'video',fluidity:'balanced'});player.updateFrame();api.update({capture:'direct'});player.updateFrame();
+  check(await until(()=>player.bxDirect?.rendered>0),'Direct capture goes back to the browser\'s processor');}
  const clone=player.bxDirect.track;api.update({capture:'video'});player.updateFrame();
  check(!player.bxDirect&&clone.readyState==='ended'&&!api.status.capture.active,'Switching back stops the cloned track');
  const viaVideoAgain=await measure(1000);check(viaVideoAgain.rendered>0,'Video path resumes');

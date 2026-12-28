@@ -14,7 +14,7 @@ Objeto vivo, normalizado por `BxRestoration.normalize` (`src/restoration-engine.
 | `cleanup`, `deband`, `chroma`, `detail`, `temporal`, `antialias`, `neural` | 0–1 | Compressão, Degradês, Cor nas bordas, Detalhe, Estabilidade em movimento, Antialiasing, Reconstrução neural. A Estabilidade (`temporal`) mistura cada pixel com o histórico na mesma posição, sem busca de movimento, e desliga onde a média local muda (movimento, corte, luz). Com filtros espaciais, ela roda dentro do passe `spatial` (spec `docs/superpowers/specs/2026-11-29-temporal-estavel-design.md`) |
 | `adaptive` | booleano | Adaptar limpeza/degradês/detalhe à compressão (QP; sem QP no navegador, estimada pela taxa de bits) |
 | `output` | `auto`, `native`, `1440`, `2160` | Resolução de saída |
-| `fluidity` | `off`, `balanced`, `max`, `auto` | Fluidez (ritmo de exibição). `auto` usa `balanced` e passa para `max` enquanto o ritmo do servidor oscila (`status.fluidity.mode` diz qual está valendo) |
+| `fluidity` | `off`, `balanced`, `max`, `auto` | Fluidez (ritmo de exibição). `auto` usa `max` a 30 FPS ou enquanto o ritmo do servidor oscila, e `balanced` a 60 FPS estáveis (`status.fluidity.mode` diz qual está valendo) |
 | `capture` | `video`, `direct` | Origem dos quadros com Fluidez ligada: elemento de vídeo ou direto do decodificador |
 | `smoothing` | 0, 17, 33, 50 | Suavidade (alvo do buffer WebRTC, ms) |
 | `gpuBudget` | 0, 3, 6, 10 | Adaptar acima de N ms a 60 FPS; a 30 FPS o limite dobra (0 = manter tudo) |
