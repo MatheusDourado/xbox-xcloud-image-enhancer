@@ -31,12 +31,16 @@ A escolha da A vem da prioridade que Matheus declarou ao ver as três. A aprova�
 
 ### Parte 1: ritmo (`createPacer`, modo Máxima)
 
-- Espera = trânsito mediano recente + uma folga fixa. Um pico isolado não muda a espera.
+- Espera = trânsito usual recente (percentil 60 de 90 quadros, para valer também com quadros que chegam em pares) + uma folga fixa. Um pico isolado não muda a espera.
 - Quadro atrasado aparece assim que chega. A tela fica uma atualização mais tarde em vez de correr para recuperar: correr quebrava o ritmo duas vezes por pico. Mudança de 2026-12-28, depois de medir com WebRTC real em laço local.
-- A troca de quadro fica presa à atualização da tela já em uso. Ela só adianta com atraso de verdade (mais de 1,8 atualização), ou com mais de 0,8 quando, nos últimos 10 s, todo quadro mostrado teve mais de uma atualização + 4 ms de sobra. Adianta sem esperar os 10 s em dois casos: fila cheia (o próximo quadro empurraria um para fora) e espera recém-refeita (menos de 1 s de trânsitos).
+- A troca de quadro fica presa à atualização da tela já em uso. Ela adianta uma atualização quando, naquela posição, todo quadro dos últimos 10 s ainda teria chegado na hora com 4 ms de sobra. Assim a espera volta a no máximo uma atualização acima da de um stream sem atrasos, em qualquer fase da tela, num passo só por atualização devolvida. Sem esperar os 10 s, adianta em três casos: mais de 1,8 atualização de atraso, fila cheia (o próximo quadro empurraria um para fora) e espera recém-refeita (menos de 1 s de trânsitos).
+- A 60 FPS em tela de 60 Hz não há atualização sobrando entre dois quadros: devolver a espera pula um quadro.
 - Mudança permanente de atraso (troca de rota da rede) reajusta em até 1 s.
 - A regra de 1,5 quadro sai deste modo.
-- A cadência vem da média dos intervalos normais, não da mediana: com servidor irregular a mediana escapava dos 30 FPS e a grade derivava.
+- A cadência vem da média de vãos de seis intervalos, não da mediana: com servidor irregular a mediana escapava dos 30 FPS, e com quadros que alternam cedo e tarde ela lia 30 FPS como 15 e 60 como 30. Um intervalo longo entre dois normais é um quadro que faltou e conta como dois. 30 e 60 FPS são exatos quando a média fica a até 5% deles; um jogo preso em 28 FPS segue o próprio ritmo.
+- Cada quadro anda um período na grade, mesmo oscilando. Só um intervalo mais de 0,7 período fora muda isso: quadro que faltou, ou quadro logo depois de um atrasado.
+- **Relógio.** Na captura direta só a Máxima usa a hora do servidor (RTP); a Equilibrada segue o `frame.timestamp`, como na v11.0.1. Trocar de modo recomeça o relógio e mantém a fila. A fonte muda, nos dois sentidos, depois de 30 quadros seguidos do outro tipo (ou de maioria deles por mais tempo); um quadro sem RTP isolado tem a hora estimada. O Auto decide pela hora do servidor em qualquer modo, e o intervalo sobre um quadro sem ela conta para os quadros que cobre.
+- **Hora da tela.** A Máxima conta atualizações pela hora do refresh que o navegador passa ao rAF, não pela hora em que o callback roda.
 - **Folga inicial: 17 ms.** Equilibrada e Desligada não mudam. Auto passa a usar a nova Máxima a 30 FPS e mantém a regra atual a 60 FPS. Trocar de modo não pode descartar quadros prontos.
 
 Simulação a 30 FPS em tela de 60 Hz, 3 sementes de 10 minutos, média por minuto:
@@ -63,10 +67,21 @@ A tabela é de antes da regra de ficar mais tarde. Com ela, a 30 FPS em tela de 
 | Trânsitos reais do Forza no Mac | correr | 30,7 | 83,5 | 37 ms |
 | | ficar mais tarde | 13,9 | 39,9 | 49 ms |
 
+Depois da avaliação de 2026-12-28 a volta passou a olhar a sobra dos últimos 10 s. Mesma tela, mesma simulação:
+
+| Cenário | Regra | Travadas/min | Fora do ritmo/min | Espera |
+| --- | --- | --- | --- | --- |
+| Rede boa | mais de uma atualização de sobra | 0 | 2,6 | 37 ms |
+| | final | 0 | 2,8 | 28 ms |
+| Pico de 45 ms a cada 3 s | mais de uma atualização de sobra | 0,9 | 4,6 | 54 ms |
+| | final | 0,7 | 4,3 | 55 ms |
+| Pico de 45 ms a cada 20 s | mais de uma atualização de sobra | 1,0 | 5,1 | 46 ms |
+| | final | 2,8 | 9,9 | 38 ms |
+
 ### Parte 2: redução automática (`createBudget`)
 
 - O limite escolhido no painel vale para 60 FPS. A 30 FPS ele dobra, porque há o dobro de tempo por quadro.
-- Quando o jogo muda de faixa (60 para 30 ou o contrário), os cortes são refeitos do zero.
+- Quando o jogo muda de faixa (60 para 30 ou o contrário), os cortes são refeitos do zero. Até 36 FPS é a faixa de 30; a partir de 42, a de 60; entre os dois fica a faixa em uso.
 - Dentro da mesma faixa continua sem volta automática, para o filtro não ligar e desligar durante o jogo.
 
 ### Parte 3: imagem em movimento
@@ -81,7 +96,7 @@ Pronto quando, no Poco:
 
 - as travadas por minuto da tela caem pelo menos pela metade nos dois jogos;
 - nenhum pico isolado deixa a linha serrilhada depois dele;
-- a espera média da Fluidez fica em até 45 ms em rede boa (cerca de 37 ms na simulação); em rede ruim pode passar disso, porque a tela fica mais tarde enquanto os atrasos se repetem;
+- a espera média da Fluidez fica em até 45 ms em rede boa (de 12 a 28 ms na simulação, conforme a fase da tela); em rede ruim pode passar disso, porque a tela fica mais tarde enquanto os atrasos se repetem;
 - a Estabilidade continua ligada a 30 FPS, sem aquecimento maior que o da 11.0.1 em 20 minutos;
 - Fable 5.2 e Codex 6.3 Astra concordam com a entrega.
 

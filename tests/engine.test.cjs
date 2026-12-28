@@ -237,7 +237,7 @@ test('max pacer keeps the rhythm after a single late frame',()=>{const a=api();
 test('max pacer holds a steady 30 FPS under a bad network',()=>{const a=api(),ms=300000;
  for(const hz of [59.94,60,60.06])for(let seed=1;seed<=3;seed++){const p=a.createPacer('max'),shown=pace(p,network(seed,{...BAD,ms}),{hz,ms}),x=shown.filter(e=>e.t>5000);
   const hitches=gaps(shown).filter(n=>n>2).length/(ms-5000)*60000,wait=x.reduce((n,e)=>n+e.wait,0)/x.length;
-  // Spikes this often keep the display a refresh later: about 50 ms of wait instead of 37 in a calm network.
+  // Spikes this often keep the display a refresh later: about 50 ms of wait, against 12 to 28 in a calm network.
   assert.ok(hitches<=8,`${hz} Hz seed ${seed}: ${hitches} hitches a minute`);assert.ok(wait<=52,`${hz} Hz seed ${seed}: waits ${wait} ms`);assert.equal(p.dropped,0);}
  // The same network with the jitter inside the reference: a little worse, never the 11.0.1 (about 100 a minute).
  for(let seed=1;seed<=3;seed++){const p=a.createPacer('max'),shown=pace(p,network(seed,{...BAD,ms,own:true}),{ms}),hitches=gaps(shown).filter(n=>n>2).length/(ms-5000)*60000;
@@ -249,11 +249,11 @@ test('max pacer stays one refresh later while spikes repeat, and comes back once
   for(let i=1;i<frames.length;i++)frames[i].arrival=Math.max(frames[i].arrival+(i%90===60&&frames[i].rtp<until?45:0),frames[i-1].arrival+.5);
   const p=a.createPacer('max'),shown=pace(p,frames,{hz,ms:until+60000}),hitches=gaps(shown,5000,until).filter(n=>n>2).length/(until-5000)*60000,x=shown.filter(e=>e.t>until+30000),wait=x.reduce((n,e)=>n+e.wait,0)/x.length;
   // A display faster than the stream repeats a refresh now and then on its own (3.6 a minute at 60.06 Hz).
-  assert.ok(hitches<=2+Math.max(0,hz-60)*60,`${hz} Hz seed ${seed}: ${hitches} hitches a minute`);assert.ok(wait<=40,`${hz} Hz seed ${seed}: still waits ${wait} ms`);assert.equal(p.dropped,0);}
+  assert.ok(hitches<=2+Math.max(0,hz-60)*60,`${hz} Hz seed ${seed}: ${hitches} hitches a minute`);assert.ok(wait<=30,`${hz} Hz seed ${seed}: still waits ${wait} ms`);assert.equal(p.dropped,0);}
 });
 test('max pacer waits no more than before in a calm network, even on a display 0.8% slower than twice the stream',()=>{const a=api();
  // There the display falls a refresh behind every 2 s: it must take each one back, not only one in every 10 s.
- for(const hz of [59.5,59.95])for(let seed=1;seed<=3;seed++){const x=pace(a.createPacer('max'),network(seed,{sigma:4}),{hz}).filter(e=>e.t>15000),wait=x.reduce((n,e)=>n+e.wait,0)/x.length;assert.ok(wait<=42,`${hz} Hz seed ${seed}: waits ${wait} ms`);}
+ for(const hz of [59.5,59.95])for(let seed=1;seed<=3;seed++){const x=pace(a.createPacer('max'),network(seed,{sigma:4}),{hz}).filter(e=>e.t>15000),wait=x.reduce((n,e)=>n+e.wait,0)/x.length;assert.ok(wait<=30,`${hz} Hz seed ${seed}: waits ${wait} ms`);}
 });
 // Regular stream seen through a systematic swing of swing ms on every other frame: in the clock (delivery regular) or in the delivery.
 function swinging(fps,swing,{clock=false,own=false,phase=0,ms=30000}={}){const out=[],C=1000/fps;let arrival=-1;
@@ -290,9 +290,10 @@ test('max pacer at 60 FPS does not stay later when that would overflow the queue
  // 120 Hz: the refresh of delay adds up with the frames a 45 ms spike delivers together (three at 60 FPS).
  let dropped=0;for(let seed=1;seed<=3;seed++){const frames=network(seed,{fps:60,ms,srv:0,sigma:4});for(let i=1;i<frames.length;i++)frames[i].arrival=Math.max(frames[i].arrival+(i%180===120?45:0),frames[i-1].arrival+.5);
   const p=a.createPacer('max'),shown=pace(p,frames,{hz:120,ms,jitter:1}),off=gaps(shown).filter(n=>n!==2).length/(ms-5000)*60000;
-  dropped+=p.dropped;assert.ok(off<=40,`seed ${seed}: ${off} intervals off a minute`);}
- // Hurrying back after every spike dropped 141 of the 54,000 frames, with 54 intervals off a minute.
- assert.ok(dropped<=145,`dropped ${dropped}`);
+  dropped+=p.dropped;assert.ok(off<=35,`seed ${seed}: ${off} intervals off a minute`);}
+ // A frame dropped every other spike (141 of the 54,000), as when it hurried back after each one, but then 54 intervals were
+ // off a minute. The 11.0.1: 484 frames and 1,073 intervals.
+ assert.ok(dropped<=143,`dropped ${dropped}`);
 });
 test('max pacer follows a game going from 60 to 30 FPS and back within 2 s',()=>{const a=api();
  for(const own of [false,true])for(let seed=1;seed<=8;seed++){const p=a.createPacer('max'),shown=pace(p,network(seed,{own,rate:t=>t<20000||t>40000?60:30}),{hz:59.95});

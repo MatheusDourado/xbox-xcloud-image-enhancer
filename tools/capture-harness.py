@@ -46,7 +46,8 @@ probe=r'''
  const direct=await measure(3000);
  const leads=scheduled.filter(f=>f.clock&&f.p!=null).map(f=>f.p-f.arrival);
  check(leads.length>40&&leads.filter(v=>Math.abs(v-3)<1e-6).length<leads.length/2,`Pacer schedules direct frames after the switch (${leads.filter(v=>Math.abs(v-3)<1e-6).length} of ${leads.length} at arrival + 3 ms)`);
- {const clocks=[...new Set(scheduled.filter(f=>f.clock).map(f=>f.clock))];check(clocks.length===1&&clocks[0]===(player.bxDirect.rtpMs===null?'frame':'direct-rtp'),`Direct capture keeps one clock, the RTP time when the browser gives it (${clocks})`);}
+ {const clocks=[...new Set(scheduled.filter(f=>f.clock).map(f=>f.clock))];check(clocks.join()==='frame'&&api.status.fluidity.clock==='frame',`The Equilibrada paces direct capture on the frame timestamp (${clocks})`);}
+ check(player.bxDirect.rtp===true,'The browser gives the RTP time of the direct frames');
  check(direct.rendered>=direct.produced*.9,`Direct capture renders every decoded frame (${direct.rendered} of ${direct.produced})`);
  check(direct.rendered/direct.produced>viaVideo.rendered/viaVideo.produced+.15,`More frames than the video path (${direct.rendered}/${direct.produced} vs ${viaVideo.rendered}/${viaVideo.produced})`);
  check(api.status.fluidity&&api.status.pacing&&api.status.origin.missed===null,'Pacer runs on capture timestamps; video-element skips no longer apply');
@@ -83,6 +84,7 @@ probe=r'''
   check(calls.some(([reference,shown,margin])=>reference>=10&&shown>0&&margin===.95),`Without a GPU timer the cadence follows the live decoder rate (${JSON.stringify(calls.map(c=>c.map(v=>typeof v==='number'?Math.round(v*100)/100:v)))})`);}
  const skippedOn=direct=>segs.filter(s=>(s.config.settings.capture==='direct')===direct).reduce((n,s)=>n+s.videoSkipped,0);
  check(segs.every(s=>s.wait.hitches===null&&Number.isInteger(s.videoSkipped))&&skippedOn(false)===5&&skippedOn(true)===0,`Per-segment video skips are recorded: the 4 and 1 skipped on the video path, none on direct capture (${segs.map(s=>s.videoSkipped)})`);
+ check(report.status.fluidity?.clock==='frame','The report names the clock of the Fluidez');
  check(report.timeline.length>=2&&report.timeline.every(r=>Number.isFinite(r.t))&&report.timeline.some(r=>r.capture==='direct'&&r.fpsReceived>0&&r.fpsTreated>0&&r.fpsShown>0&&r.bitrateMbps>0),`Timeline has a row per second from getStats (${report.timeline.length} rows)`);
  check(report.metadata.gpuMethod===(player.bxEngine.ext?'timer':'fence')&&report.metadata.refreshMeasuredHz>20&&!('betterXcloud' in report.metadata)&&report.status.capture.active,`Metadata names the GPU method (${report.metadata.gpuMethod}) and the measured refresh (${report.metadata.refreshMeasuredHz} Hz)`);
  if(!player.bxEngine.ext)check(api.status.gpuEstimate?.count>0&&api.status.gpuEstimate.p95>0&&segs.some(s=>s.gpu.count>0),`Without the GPU timer, fences estimate the GPU time (p95 ${api.status.gpuEstimate?.p95?.toFixed(1)} ms)`);
@@ -100,7 +102,8 @@ probe=r'''
   await wait(3500);late=45;await until(()=>lateAt!==null);await wait(2800);
   // Share of the frames held for one refresh too many or too few (30 FPS: 33.3 ms), from 0.3 s after the late frame.
   const off=(from,to)=>{const d=shown.filter(t=>t>=from&&t<to).map((t,i,x)=>i?t-x[i-1]:33.3).slice(1);return [d.filter(v=>Math.abs(v-33.3)>10).length,d.length];},before=off(lateAt-1500,lateAt-100),after=off(lateAt+300,lateAt+2700);
-  check(started&&pacer.mode==='max'&&after[1]>50&&after[0]<=after[1]*.2,`The Máxima keeps its rhythm after a 45 ms delay (${after[0]} of ${after[1]} intervals off, ${before[0]} of ${before[1]} before it)`);
+  check(started&&pacer.mode==='max'&&after[1]>50&&after[0]<=after[1]*.08,`The Máxima keeps its rhythm after a 45 ms delay (${after[0]} of ${after[1]} intervals off, ${before[0]} of ${before[1]} before it)`);
+  check(api.status.fluidity?.clock==='direct-rtp',`The Máxima paces on the RTP time (${api.status.fluidity?.clock})`);
   window.MediaStreamTrackProcessor=Native;steady=false;api.update({capture:'video',fluidity:'balanced'});player.updateFrame();api.update({capture:'direct'});player.updateFrame();
   check(await until(()=>player.bxDirect?.rendered>0),'Direct capture goes back to the browser\'s processor');}
  const clone=player.bxDirect.track;api.update({capture:'video'});player.updateFrame();
