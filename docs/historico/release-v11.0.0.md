@@ -1,8 +1,8 @@
 # v11.0.0 — Sem o Better xCloud
 
-Um userscript, `xcloud-enhanced.user.js` (`11.0.0`), e o app Android `11.0.0` (código 110000). [Versão anterior](historico/release-v10.2.6.md).
+Um userscript, `xcloud-enhanced.user.js` (`11.0.0`), e o app Android `11.0.0` (código 110000). [Versão anterior](release-v10.2.6.md).
 
-Design e plano: [spec](superpowers/specs/2026-11-29-desvincular-better-xcloud-design.md) e [plano](superpowers/plans/2026-11-29-desvincular-better-xcloud.md).
+Design e plano: [spec](../superpowers/specs/2026-11-29-desvincular-better-xcloud-design.md) e [plano](../superpowers/plans/2026-11-29-desvincular-better-xcloud.md).
 
 **Antes de instalar:** no Tampermonkey, exclua os dois scripts da v10.2.6 (`better-xcloud-image-filter.user.js` e `xcloud-image-filter-play.user.js`) e instale só o `xcloud-enhanced.user.js`. No Android, o APK novo instala por cima.
 
