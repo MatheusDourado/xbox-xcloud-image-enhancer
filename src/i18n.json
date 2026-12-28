@@ -967,9 +967,9 @@
   "en": "Steady pacing.",
   "es": "Ritmo estable."
  },
- "Ritmo fixo de 30/60 FPS. Segura cerca de 1 quadro para esconder atrasos da rede e do servidor; o controle responde um pouco mais tarde.": {
-  "en": "Fixed 30/60 FPS pacing. Holds about 1 frame to hide network and server delays; the controller responds slightly later.",
-  "es": "Ritmo fijo de 30/60 FPS. Retiene cerca de 1 cuadro para ocultar retrasos de la red y del servidor; el control responde un poco más tarde."
+ "Ritmo fixo de 30/60 FPS. Segura cerca de 1 quadro a 30 FPS e 2 a 60 para esconder atrasos da rede e do servidor; o controle responde um pouco mais tarde.": {
+  "en": "Fixed 30/60 FPS pacing. Holds about 1 frame at 30 FPS and 2 at 60 to hide network and server delays; the controller responds slightly later.",
+  "es": "Ritmo fijo de 30/60 FPS. Retiene cerca de 1 cuadro a 30 FPS y 2 a 60 para ocultar retrasos de la red y del servidor; el control responde un poco más tarde."
  },
  "Ritmo oscilando.": {
   "en": "Pacing fluctuating.",

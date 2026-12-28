@@ -807,7 +807,7 @@
   const flu = choice({key: 'fluidity', label: t('Fluidez'), opts: [['off', t('Desligada')], ['balanced', t('Equilibrada')], ['max', t('Máxima')], ['auto', 'Auto']], hint: v => t(({
    off: 'Exibe cada quadro assim que chega: menor latência; o ritmo segue a rede.',
    balanced: 'Exibe no ritmo do servidor e corrige a oscilação da rede e da decodificação. Acrescenta poucos ms de espera.',
-   max: 'Ritmo fixo de 30/60 FPS. Segura cerca de 1 quadro para esconder atrasos da rede e do servidor; o controle responde um pouco mais tarde.',
+   max: 'Ritmo fixo de 30/60 FPS. Segura cerca de 1 quadro a 30 FPS e 2 a 60 para esconder atrasos da rede e do servidor; o controle responde um pouco mais tarde.',
    auto: 'Usa a Máxima a 30 FPS ou quando o jogo/servidor fica irregular; a 60 FPS estável, usa a Equilibrada.'})[v] || '')});
   els.capture = choice({key: 'capture', label: t('Captura de quadros'), opts: [['video', t('Vídeo')], ['direct', t('Direta')]], hint: v => t(v === 'direct'
    ? 'Recebe cada quadro direto do decodificador: evita quadros pulados.' : 'Lê os quadros do elemento de vídeo (mais compatível).')});
